@@ -163,6 +163,23 @@ before writing anything if a name already exists (unless
 python examples/library_demo.py
 ```
 
+### Managing voices
+
+```bash
+# Rename a voice, add or remove tags.
+voice-studio library rename Alice Alicia
+voice-studio library tag Alicia lead warm
+voice-studio library untag Alicia warm
+
+# Summary numbers, and pairs that sound like the same speaker twice.
+voice-studio library stats
+voice-studio library duplicates --threshold 0.95
+
+# Clone and speak can take a library voice by name — no profile file.
+voice-studio clone --voice Alicia base.wav --out cloned.wav
+voice-studio speak --voice Alicia "Hello world" --out spoken.wav
+```
+
 ## Honest limitations
 
 - This is a studio prototype, not a production TTS engine: the

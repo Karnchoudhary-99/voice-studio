@@ -16,11 +16,11 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from voice_studio.analyze import SpeakerProfile
-from voice_studio.embedding import SpeakerEmbedding, cosine_similarity
+from voice_studio.embedding import cosine_similarity
 
 PACK_FORMAT = "voice-studio-pack"
 PACK_VERSION = 1
@@ -53,7 +53,7 @@ class LibraryEntry:
 
     def __post_init__(self) -> None:
         if not self.added_at:
-            self.added_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            self.added_at = datetime.now(UTC).isoformat(timespec="seconds")
 
     @property
     def name(self) -> str:
@@ -133,9 +133,7 @@ class VoiceLibrary:
         target = self._file_for(profile.name)
         for existing in entries.values():
             if self._file_for(existing.name) == target and existing.name.lower() != key:
-                raise ValueError(
-                    f"voice {profile.name!r} collides on disk with {existing.name!r}"
-                )
+                raise ValueError(f"voice {profile.name!r} collides on disk with {existing.name!r}")
         entry = LibraryEntry(profile=profile, tags=list(tags or []), notes=notes)
         if overwrite and key in entries:
             entry.added_at = entries[key].added_at
@@ -176,13 +174,10 @@ class VoiceLibrary:
         return [
             entry
             for entry in self.list_voices()
-            if needle in entry.name.lower()
-            or any(needle in tag.lower() for tag in entry.tags)
+            if needle in entry.name.lower() or any(needle in tag.lower() for tag in entry.tags)
         ]
 
-    def find_similar(
-        self, profile: SpeakerProfile, top_n: int = 3
-    ) -> list[tuple[str, float]]:
+    def find_similar(self, profile: SpeakerProfile, top_n: int = 3) -> list[tuple[str, float]]:
         """The ``top_n`` library voices closest to ``profile``'s embedding.
 
         Returns ``(name, similarity)`` pairs, highest similarity first.
@@ -206,9 +201,7 @@ class VoiceLibrary:
         entry.save(target)
         return target
 
-    def import_voice(
-        self, path: str | Path, overwrite: bool = False
-    ) -> LibraryEntry:
+    def import_voice(self, path: str | Path, overwrite: bool = False) -> LibraryEntry:
         """Import a voice from a JSON file.
 
         Accepts both a library entry file (``{"profile": ...}``) and a
@@ -221,9 +214,7 @@ class VoiceLibrary:
             entry = LibraryEntry.from_dict(data)
         else:
             entry = LibraryEntry(profile=SpeakerProfile.from_dict(data))
-        return self.add(
-            entry.profile, tags=entry.tags, notes=entry.notes, overwrite=overwrite
-        )
+        return self.add(entry.profile, tags=entry.tags, notes=entry.notes, overwrite=overwrite)
 
     def export_pack(self, path: str | Path) -> Path:
         """Write the whole library as one portable pack file."""

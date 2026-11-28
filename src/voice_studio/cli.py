@@ -9,6 +9,11 @@ from voice_studio.analyze import SpeakerProfile, analyze_reference, describe
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.library import (
+    VoiceLibrary,
+    default_library_dir,
+    describe_entry,
+)
 from voice_studio.tts import speak
 
 
@@ -19,9 +24,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
+        "--library",
+        help="Path to the voice library directory (default: ~/.voice-studio/library).",
+    )
+    parser.add_argument(
         "--list-voices",
         action="store_true",
-        help="List the cloned voices in the library (none yet).",
+        help="List the cloned voices in the library.",
     )
     subparsers = parser.add_subparsers(dest="command")
 
@@ -53,6 +62,57 @@ def build_parser() -> argparse.ArgumentParser:
     speak.add_argument("text", help="Text to speak.")
     speak.add_argument("--out", required=True, help="Path for the spoken WAV output.")
     speak.add_argument("--seed", type=int, default=0, help="Random seed (default 0).")
+
+    library = subparsers.add_parser(
+        "library", help="Manage the voice library (save, list, and share voices)."
+    )
+    library_sub = library.add_subparsers(dest="library_command")
+
+    lib_add = library_sub.add_parser("add", help="Add a speaker profile to the library.")
+    lib_add.add_argument("profile", help="Speaker profile JSON (from `analyze --save`).")
+    lib_add.add_argument("--tags", help="Comma-separated tags for the voice.")
+    lib_add.add_argument("--notes", default="", help="A note about the voice.")
+    lib_add.add_argument(
+        "--overwrite", action="store_true", help="Replace a voice with the same name."
+    )
+
+    library_sub.add_parser("list", help="List every voice in the library.")
+
+    lib_show = library_sub.add_parser("show", help="Show one voice in detail.")
+    lib_show.add_argument("name", help="Name of the voice.")
+
+    lib_remove = library_sub.add_parser("remove", help="Remove a voice from the library.")
+    lib_remove.add_argument("name", help="Name of the voice.")
+
+    lib_search = library_sub.add_parser("search", help="Search voices by name or tag.")
+    lib_search.add_argument("query", help="Text to match in names and tags.")
+
+    lib_similar = library_sub.add_parser(
+        "similar", help="Find library voices closest to a speaker profile."
+    )
+    lib_similar.add_argument("profile", help="Speaker profile JSON to compare.")
+    lib_similar.add_argument("--top", type=int, default=3, help="How many to show (default 3).")
+
+    lib_export = library_sub.add_parser("export", help="Export one voice to a JSON file.")
+    lib_export.add_argument("name", help="Name of the voice.")
+    lib_export.add_argument("--out", required=True, help="Path for the exported JSON.")
+
+    lib_import = library_sub.add_parser("import", help="Import a voice from a JSON file.")
+    lib_import.add_argument("path", help="Voice JSON or profile JSON to import.")
+    lib_import.add_argument(
+        "--overwrite", action="store_true", help="Replace a voice with the same name."
+    )
+
+    lib_pack = library_sub.add_parser(
+        "export-pack", help="Export the whole library as one pack file."
+    )
+    lib_pack.add_argument("--out", required=True, help="Path for the pack JSON.")
+
+    lib_unpack = library_sub.add_parser("import-pack", help="Import every voice in a pack file.")
+    lib_unpack.add_argument("path", help="Pack JSON to import.")
+    lib_unpack.add_argument(
+        "--overwrite", action="store_true", help="Replace voices with the same names."
+    )
     return parser
 
 
@@ -149,6 +209,109 @@ def _speak(args: argparse.Namespace) -> int:
     return 0
 
 
+def _library(args: argparse.Namespace) -> VoiceLibrary:
+    return VoiceLibrary(args.library or default_library_dir())
+
+
+def _library_cmd(args: argparse.Namespace) -> int:
+    library = _library(args)
+    command = args.library_command
+    if command == "add":
+        try:
+            profile = SpeakerProfile.load(args.profile)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"error: cannot load profile {args.profile!r}: {exc}", file=sys.stderr)
+            return 2
+        tags = [tag.strip() for tag in args.tags.split(",")] if args.tags else []
+        try:
+            entry = library.add(profile, tags=tags, notes=args.notes, overwrite=args.overwrite)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Added voice {entry.name!r} to the library ({library.path}).")
+        return 0
+    if command == "list":
+        voices = library.list_voices()
+        if not voices:
+            print("No cloned voices yet — record a reference clip first.")
+            return 0
+        for entry in voices:
+            print(describe_entry(entry))
+        return 0
+    if command == "show":
+        try:
+            entry = library.get(args.name)
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(describe(entry.profile))
+        print(f"Tags: {', '.join(entry.tags) if entry.tags else '(none)'}")
+        print(f"Notes: {entry.notes or '(none)'}")
+        print(f"Added: {entry.added_at}")
+        return 0
+    if command == "remove":
+        try:
+            library.remove(args.name)
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Removed voice {args.name!r} from the library.")
+        return 0
+    if command == "search":
+        matches = library.search(args.query)
+        if not matches:
+            print(f"No voices match {args.query!r}.")
+            return 0
+        for entry in matches:
+            print(describe_entry(entry))
+        return 0
+    if command == "similar":
+        try:
+            profile = SpeakerProfile.load(args.profile)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"error: cannot load profile {args.profile!r}: {exc}", file=sys.stderr)
+            return 2
+        similar = library.find_similar(profile, top_n=args.top)
+        if not similar:
+            print("No other voices in the library to compare with.")
+            return 0
+        for name, similarity in similar:
+            print(f"{name}: similarity {similarity:.3f}")
+        return 0
+    if command == "export":
+        try:
+            library.export(args.name, args.out)
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Exported voice {args.name!r} to {args.out}")
+        return 0
+    if command == "import":
+        try:
+            entry = library.import_voice(args.path, overwrite=args.overwrite)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"error: cannot import {args.path!r}: {exc}", file=sys.stderr)
+            return 2
+        print(f"Imported voice {entry.name!r} into the library.")
+        return 0
+    if command == "export-pack":
+        library.export_pack(args.out)
+        print(f"Exported {len(library)} voice(s) to {args.out}")
+        return 0
+    if command == "import-pack":
+        try:
+            names = library.import_pack(args.path, overwrite=args.overwrite)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"error: cannot import pack {args.path!r}: {exc}", file=sys.stderr)
+            return 2
+        print(f"Imported {len(names)} voice(s): {', '.join(names)}")
+        return 0
+    print(
+        "Usage: voice-studio library {add|list|show|remove|search|similar|export|import|export-pack|import-pack}"
+    )
+    return 2
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "analyze":
@@ -159,8 +322,16 @@ def main(argv=None) -> int:
         return _clone(args)
     if args.command == "speak":
         return _speak(args)
+    if args.command == "library":
+        return _library_cmd(args)
     if args.list_voices:
-        print("No cloned voices yet — record a reference clip first.")
+        library = _library(args)
+        voices = library.list_voices()
+        if not voices:
+            print("No cloned voices yet — record a reference clip first.")
+            return 0
+        for entry in voices:
+            print(describe_entry(entry))
         return 0
     print("Voice Cloning Studio — analyse a reference clip, then clone a voice.")
     return 0

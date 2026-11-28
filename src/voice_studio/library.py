@@ -153,6 +153,46 @@ class VoiceLibrary:
         entry = self.get(name)
         self._file_for(entry.name).unlink(missing_ok=True)
 
+    # --- management ---------------------------------------------------------
+
+    def rename(self, old_name: str, new_name: str) -> LibraryEntry:
+        """Rename a voice, moving its file; the display name changes too.
+
+        Raises ``KeyError`` for a missing voice and ``ValueError`` for
+        an empty or already-taken new name (case-insensitive).
+        """
+        entry = self.get(old_name)
+        if not new_name.strip():
+            raise ValueError("new voice name must not be empty")
+        if new_name.lower() in self._load_all() and new_name.lower() != old_name.lower():
+            raise ValueError(f"voice {new_name!r} already exists in the library")
+        old_file = self._file_for(entry.name)
+        entry.profile.name = new_name
+        new_file = self._file_for(new_name)
+        if new_file != old_file and new_file.exists():
+            raise ValueError(f"voice {new_name!r} collides on disk with another voice")
+        entry.save(new_file)
+        if new_file != old_file:
+            old_file.unlink(missing_ok=True)
+        return entry
+
+    def tag(self, name: str, *tags: str) -> LibraryEntry:
+        """Add tags to a voice (duplicates and blanks ignored)."""
+        entry = self.get(name)
+        for tag in tags:
+            cleaned = tag.strip()
+            if cleaned and cleaned not in entry.tags:
+                entry.tags.append(cleaned)
+        entry.save(self._file_for(entry.name))
+        return entry
+
+    def untag(self, name: str, *tags: str) -> LibraryEntry:
+        """Remove tags from a voice (missing tags ignored)."""
+        entry = self.get(name)
+        entry.tags = [tag for tag in entry.tags if tag not in {t.strip() for t in tags}]
+        entry.save(self._file_for(entry.name))
+        return entry
+
     def list_voices(self) -> list[LibraryEntry]:
         """All voices, sorted by name (case-insensitive)."""
         return sorted(self._load_all().values(), key=lambda entry: entry.name.lower())
@@ -166,7 +206,61 @@ class VoiceLibrary:
     def __contains__(self, name: str) -> bool:
         return name.lower() in self._load_all()
 
-    # --- search and similarity --------------------------------------------
+    # --- duplicates and statistics ------------------------------------------
+
+    def find_duplicates(self, threshold: float = 0.95) -> list[tuple[str, str, float]]:
+        """Pairs of voices whose embeddings are suspiciously alike.
+
+        Returns ``(name_a, name_b, similarity)`` triples, highest
+        similarity first. A similarity above the threshold usually
+        means the same speaker was added twice under different names.
+        """
+        voices = self.list_voices()
+        pairs: list[tuple[str, str, float]] = []
+        for i, first in enumerate(voices):
+            for second in voices[i + 1 :]:
+                similarity = cosine_similarity(first.profile.embedding, second.profile.embedding)
+                if similarity >= threshold:
+                    pairs.append((first.name, second.name, similarity))
+        pairs.sort(key=lambda item: item[2], reverse=True)
+        return pairs
+
+    def stats(self) -> dict:
+        """Summary numbers for the library: counts, pitch, tags."""
+        voices = self.list_voices()
+        tag_counts: dict[str, int] = {}
+        for entry in voices:
+            for tag in entry.tags:
+                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+        pitches = [entry.profile.mean_f0 for entry in voices]
+        return {
+            "count": len(voices),
+            "mean_f0_min": min(pitches) if pitches else None,
+            "mean_f0_max": max(pitches) if pitches else None,
+            "mean_f0_avg": (sum(pitches) / len(pitches)) if pitches else None,
+            "total_reference_s": round(sum(entry.profile.duration_s for entry in voices), 1),
+            "tags": dict(sorted(tag_counts.items())),
+        }
+
+    def describe_stats(self) -> str:
+        """One-paragraph human-readable summary of :meth:`stats`."""
+        data = self.stats()
+        if data["count"] == 0:
+            return "Library is empty."
+        lines = [
+            (
+                f"{data['count']} voice(s), {data['total_reference_s']}s of reference audio, "
+                f"pitch {data['mean_f0_min']:.0f}–{data['mean_f0_max']:.0f} Hz "
+                f"(avg {data['mean_f0_avg']:.0f} Hz)."
+            )
+        ]
+        if data["tags"]:
+            lines.append(
+                "Tags: "
+                + ", ".join(f"{tag} ({count})" for tag, count in data["tags"].items())
+                + "."
+            )
+        return " ".join(lines)
 
     def search(self, query: str) -> list[LibraryEntry]:
         """Voices whose name or any tag contains ``query`` (case-insensitive)."""

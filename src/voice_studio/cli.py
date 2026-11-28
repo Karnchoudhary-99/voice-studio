@@ -51,17 +51,27 @@ def build_parser() -> argparse.ArgumentParser:
     clone = subparsers.add_parser(
         "clone", help="Clone a base recording toward a speaker profile's voice."
     )
-    clone.add_argument("profile", help="Speaker profile JSON (from `analyze --save`).")
+    clone.add_argument(
+        "profile",
+        nargs="?",
+        help="Speaker profile JSON (from `analyze --save`), or omit with --voice.",
+    )
     clone.add_argument("wav", help="Base WAV recording to reshape into the cloned voice.")
     clone.add_argument("--out", required=True, help="Path for the cloned WAV output.")
+    clone.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
 
     speak = subparsers.add_parser(
         "speak", help="Speak text in a cloned voice (from a speaker profile)."
     )
-    speak.add_argument("profile", help="Speaker profile JSON (from `analyze --save`).")
+    speak.add_argument(
+        "profile",
+        nargs="?",
+        help="Speaker profile JSON (from `analyze --save`), or omit with --voice.",
+    )
     speak.add_argument("text", help="Text to speak.")
     speak.add_argument("--out", required=True, help="Path for the spoken WAV output.")
     speak.add_argument("--seed", type=int, default=0, help="Random seed (default 0).")
+    speak.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
 
     library = subparsers.add_parser(
         "library", help="Manage the voice library (save, list, and share voices)."
@@ -83,6 +93,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     lib_remove = library_sub.add_parser("remove", help="Remove a voice from the library.")
     lib_remove.add_argument("name", help="Name of the voice.")
+
+    lib_rename = library_sub.add_parser("rename", help="Rename a voice in the library.")
+    lib_rename.add_argument("old_name", help="Current name of the voice.")
+    lib_rename.add_argument("new_name", help="New name for the voice.")
+
+    lib_tag = library_sub.add_parser("tag", help="Add tags to a voice.")
+    lib_tag.add_argument("name", help="Name of the voice.")
+    lib_tag.add_argument("tags", nargs="+", help="Tags to add.")
+
+    lib_untag = library_sub.add_parser("untag", help="Remove tags from a voice.")
+    lib_untag.add_argument("name", help="Name of the voice.")
+    lib_untag.add_argument("tags", nargs="+", help="Tags to remove.")
+
+    lib_dupes = library_sub.add_parser(
+        "duplicates", help="List voice pairs that sound suspiciously alike."
+    )
+    lib_dupes.add_argument(
+        "--threshold",
+        type=float,
+        default=0.95,
+        help="Minimum similarity to report (default 0.95).",
+    )
+
+    library_sub.add_parser("stats", help="Show library summary statistics.")
 
     lib_search = library_sub.add_parser("search", help="Search voices by name or tag.")
     lib_search.add_argument("query", help="Text to match in names and tags.")
@@ -152,11 +186,31 @@ def _compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _profile_from_args(args: argparse.Namespace) -> SpeakerProfile | None:
+    """Resolve a speaker profile from --voice (library) or a profile file.
+
+    Returns ``None`` (after printing an error) when neither source
+    yields a profile.
+    """
+    if getattr(args, "voice", None):
+        try:
+            return _library(args).get(args.voice).profile
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return None
+    if getattr(args, "profile", None):
+        try:
+            return SpeakerProfile.load(args.profile)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"error: cannot load profile {args.profile!r}: {exc}", file=sys.stderr)
+            return None
+    print("error: give a profile file or --voice <name>", file=sys.stderr)
+    return None
+
+
 def _clone(args: argparse.Namespace) -> int:
-    try:
-        profile = SpeakerProfile.load(args.profile)
-    except (OSError, ValueError, KeyError) as exc:
-        print(f"error: cannot load profile {args.profile!r}: {exc}", file=sys.stderr)
+    profile = _profile_from_args(args)
+    if profile is None:
         return 2
     try:
         samples, sample_rate = load_wav(args.wav)
@@ -189,10 +243,8 @@ def _clone(args: argparse.Namespace) -> int:
 
 
 def _speak(args: argparse.Namespace) -> int:
-    try:
-        profile = SpeakerProfile.load(args.profile)
-    except (OSError, ValueError, KeyError) as exc:
-        print(f"error: cannot load profile {args.profile!r}: {exc}", file=sys.stderr)
+    profile = _profile_from_args(args)
+    if profile is None:
         return 2
     model = VoiceModel.from_profile(profile)
     try:
@@ -257,6 +309,41 @@ def _library_cmd(args: argparse.Namespace) -> int:
             return 2
         print(f"Removed voice {args.name!r} from the library.")
         return 0
+    if command == "rename":
+        try:
+            entry = library.rename(args.old_name, args.new_name)
+        except (KeyError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Renamed voice {args.old_name!r} to {entry.name!r}.")
+        return 0
+    if command == "tag":
+        try:
+            entry = library.tag(args.name, *args.tags)
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Voice {entry.name!r} tags: {', '.join(entry.tags)}")
+        return 0
+    if command == "untag":
+        try:
+            entry = library.untag(args.name, *args.tags)
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Voice {entry.name!r} tags: {', '.join(entry.tags) if entry.tags else '(none)'}")
+        return 0
+    if command == "duplicates":
+        pairs = library.find_duplicates(threshold=args.threshold)
+        if not pairs:
+            print(f"No voice pairs above similarity {args.threshold:.2f}.")
+            return 0
+        for first, second, similarity in pairs:
+            print(f"{first} ~ {second}: similarity {similarity:.3f}")
+        return 0
+    if command == "stats":
+        print(library.describe_stats())
+        return 0
     if command == "search":
         matches = library.search(args.query)
         if not matches:
@@ -307,7 +394,8 @@ def _library_cmd(args: argparse.Namespace) -> int:
         print(f"Imported {len(names)} voice(s): {', '.join(names)}")
         return 0
     print(
-        "Usage: voice-studio library {add|list|show|remove|search|similar|export|import|export-pack|import-pack}"
+        "Usage: voice-studio library {add|list|show|remove|rename|tag|untag|"
+        "duplicates|stats|search|similar|export|import|export-pack|import-pack}"
     )
     return 2
 

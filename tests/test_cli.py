@@ -141,3 +141,61 @@ def test_cli_speak_unspeakable_text_returns_error(tmp_path, capsys):
     assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
     assert main(["speak", str(profile_path), "...", "--out", str(tmp_path / "x.wav")]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+def _profile_for(tmp_path, spec, seed, name):
+    reference = _sample_wav(tmp_path, spec, seed, f"{name}.wav")
+    profile_path = tmp_path / f"{name}.json"
+    assert main(["analyze", reference, "--name", name, "--save", str(profile_path)]) == 0
+    return str(profile_path)
+
+
+def test_cli_evaluate_same_voice_passes(tmp_path, capsys):
+    profile_path = _profile_for(tmp_path, SPEAKER_B, 1, "bob")
+    sample = _sample_wav(tmp_path, SPEAKER_B, 2, "b2.wav")
+    assert main(["evaluate", profile_path, sample]) == 0
+    out = capsys.readouterr().out
+    assert "similarity" in out
+    assert "Verdict:" in out
+    assert "passed" in out
+
+
+def test_cli_evaluate_cross_voice_fails(tmp_path, capsys):
+    profile_path = _profile_for(tmp_path, SPEAKER_B, 1, "bob")
+    sample = _sample_wav(tmp_path, SPEAKER_A, 2, "a2.wav")
+    assert main(["evaluate", profile_path, sample]) == 1
+    out = capsys.readouterr().out
+    assert "failed" in out
+
+
+def test_cli_evaluate_report_writes_markdown(tmp_path, capsys):
+    profile_path = _profile_for(tmp_path, SPEAKER_B, 1, "bob")
+    sample = _sample_wav(tmp_path, SPEAKER_B, 2, "b2.wav")
+    report_path = tmp_path / "eval.md"
+    assert main(["evaluate", profile_path, sample, "--report", str(report_path)]) == 0
+    text = report_path.read_text()
+    assert "evaluation report" in text
+    assert "evaluate" in text
+
+
+def test_cli_evaluate_missing_profile_returns_error(tmp_path, capsys):
+    sample = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    assert main(["evaluate", "/nonexistent/nope.json", sample]) == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_cli_eval_gold_set_passes(capsys):
+    assert main(["eval"]) == 0
+    out = capsys.readouterr().out
+    assert "4/4 cases passed" in out
+    assert "clone-a-as-b" in out
+    assert "speak-b-statement" in out
+
+
+def test_cli_eval_report_writes_markdown(tmp_path, capsys):
+    report_path = tmp_path / "gold.md"
+    assert main(["eval", "--report", str(report_path)]) == 0
+    text = report_path.read_text()
+    assert "evaluation report" in text
+    assert "clone-b-as-a" in text
+    assert "Thresholds:" in text

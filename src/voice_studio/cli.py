@@ -9,6 +9,14 @@ from voice_studio.analyze import SpeakerProfile, analyze_reference, describe
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.eval import (
+    CaseEvaluation,
+    EvalCase,
+    GoldSetReport,
+    evaluate_file,
+    evaluate_gold_set,
+    format_report,
+)
 from voice_studio.library import (
     VoiceLibrary,
     default_library_dir,
@@ -72,6 +80,21 @@ def build_parser() -> argparse.ArgumentParser:
     speak.add_argument("--out", required=True, help="Path for the spoken WAV output.")
     speak.add_argument("--seed", type=int, default=0, help="Random seed (default 0).")
     speak.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
+
+    evaluate = subparsers.add_parser("evaluate", help="Score a WAV file against a speaker profile.")
+    evaluate.add_argument(
+        "profile",
+        nargs="?",
+        help="Speaker profile JSON (from `analyze --save`), or omit with --voice.",
+    )
+    evaluate.add_argument("wav", help="WAV file to score.")
+    evaluate.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
+    evaluate.add_argument("--report", help="Write a Markdown report to this path.")
+
+    eval_cmd = subparsers.add_parser(
+        "eval", help="Run the gold-set quality evaluation (exit 1 if any case fails)."
+    )
+    eval_cmd.add_argument("--report", help="Write a Markdown report to this path.")
 
     library = subparsers.add_parser(
         "library", help="Manage the voice library (save, list, and share voices)."
@@ -297,6 +320,40 @@ def _speak(args: argparse.Namespace) -> int:
     return 0
 
 
+def _evaluate(args: argparse.Namespace) -> int:
+    profile = _profile_from_args(args)
+    if profile is None:
+        return 2
+    try:
+        evaluation = evaluate_file(args.wav, profile)
+    except (AudioError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(describe(profile))
+    print(evaluation.describe())
+    print(f"Verdict: {evaluation.verdict} — {'passed' if evaluation.passed else 'failed'}")
+    if args.report:
+        case = EvalCase("evaluate", "file", profile.name, profile.name)
+        report = GoldSetReport([CaseEvaluation(case, evaluation)])
+        with open(args.report, "w", encoding="utf-8") as handle:
+            handle.write(format_report(report))
+        print(f"Report written to {args.report}")
+    return 0 if evaluation.passed else 1
+
+
+def _eval(args: argparse.Namespace) -> int:
+    report = evaluate_gold_set()
+    print(report.headline())
+    for item in report.cases:
+        status = "pass" if item.evaluation.passed else "FAIL"
+        print(f"{item.case.name}: {item.evaluation.describe()} — {status}")
+    if args.report:
+        with open(args.report, "w", encoding="utf-8") as handle:
+            handle.write(format_report(report))
+        print(f"Report written to {args.report}")
+    return 0 if report.pass_rate == 1.0 else 1
+
+
 def _library(args: argparse.Namespace) -> VoiceLibrary:
     return VoiceLibrary(args.library or default_library_dir())
 
@@ -477,6 +534,10 @@ def main(argv=None) -> int:
         return _clone(args)
     if args.command == "speak":
         return _speak(args)
+    if args.command == "evaluate":
+        return _evaluate(args)
+    if args.command == "eval":
+        return _eval(args)
     if args.command == "library":
         return _library_cmd(args)
     if args.list_voices:

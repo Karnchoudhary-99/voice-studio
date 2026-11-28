@@ -21,7 +21,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from voice_studio.analyze import SpeakerProfile
+from voice_studio.audio import frame_signal, peak_normalize
 from voice_studio.embedding import SpeakerEmbedding
+from voice_studio.features import pitch_track, spectral_centroid
+from voice_studio.synth import SpeakerSpec, synthesize_utterance
 
 # The embedding vector layout is defined in embedding.py: entries
 # 0..11 are the MFCC means (cepstral coefficients 1..12, scaled by
@@ -221,3 +224,148 @@ def pitch_shift(samples: np.ndarray, sample_rate: int, ratio: float) -> np.ndarr
     # duration change cancels and the pitch change stays.
     positions = np.linspace(0, len(stretched) - 1, len(samples))
     return np.interp(positions, np.arange(len(stretched)), stretched).astype(np.float32)
+
+
+# --- Spectral tilt (timbre matching) ----------------------------------
+
+
+def _mean_centroid(samples: np.ndarray, sample_rate: int) -> float:
+    """Mean spectral centroid in Hz (0.0 for silent/empty audio)."""
+    frames = frame_signal(samples, sample_rate)
+    if len(frames) == 0:
+        return 0.0
+    return float(np.mean(spectral_centroid(frames, sample_rate)))
+
+
+def measure_voice(samples: np.ndarray, sample_rate: int) -> tuple[float, float]:
+    """Measure ``(mean voiced F0, mean spectral centroid)`` of audio.
+
+    Pitch is tracked on 50 ms frames: the 25 ms tracker used by
+    analysis cannot see F0 below ~100 Hz, because the Hann window
+    kills the autocorrelation at a two-period lag.
+    """
+    if len(samples) == 0:
+        raise ValueError("cannot measure empty audio")
+    pitch_frames = frame_signal(samples, sample_rate, frame_ms=50.0, hop_ms=10.0)
+    f0s = pitch_track(pitch_frames, sample_rate)
+    voiced = f0s[f0s > 0]
+    mean_f0 = float(np.mean(voiced)) if len(voiced) else 0.0
+    return mean_f0, _mean_centroid(samples, sample_rate)
+
+
+def _apply_tilt(samples: np.ndarray, sample_rate: int, slope: float) -> np.ndarray:
+    """Apply an exponential spectral tilt: ``slope`` > 0 brightens.
+
+    The gain rises smoothly from ``exp(-slope/2)`` at DC to
+    ``exp(+slope/2)`` at Nyquist, so the tilt never creates a
+    discontinuity in the spectrum.
+    """
+    spectrum = np.fft.rfft(samples.astype(np.float64))
+    freqs = np.fft.rfftfreq(len(samples), 1.0 / sample_rate)
+    gain = np.exp(slope * (freqs / (sample_rate / 2.0) - 0.5))
+    return np.fft.irfft(spectrum * gain, n=len(samples)).astype(np.float32)
+
+
+def spectral_tilt(samples: np.ndarray, sample_rate: int, target_centroid: float) -> np.ndarray:
+    """Tilt the spectrum so brightness approaches ``target_centroid``.
+
+    Tries a grid of tilt slopes and keeps the one whose measured
+    centroid lands closest to the target; returns the input unchanged
+    when either centroid is unmeasurable.
+    """
+    if len(samples) == 0:
+        raise ValueError("cannot tilt empty audio")
+    current = _mean_centroid(samples, sample_rate)
+    if current <= 0 or target_centroid <= 0:
+        return samples.astype(np.float32, copy=True)
+    best = samples.astype(np.float32, copy=True)
+    best_error = abs(current - target_centroid)
+    for slope in np.linspace(-2.5, 2.5, 21):
+        candidate = _apply_tilt(samples, sample_rate, float(slope))
+        error = abs(_mean_centroid(candidate, sample_rate) - target_centroid)
+        if error < best_error:
+            best, best_error = candidate, error
+    return best
+
+
+# --- Cloning -----------------------------------------------------------
+
+MIN_PITCH_RATIO = 0.5
+MAX_PITCH_RATIO = 2.0
+
+
+def clamp_pitch_ratio(ratio: float) -> float:
+    """Clamp a pitch ratio to the safe cloning range [0.5, 2.0]."""
+    return float(min(max(ratio, MIN_PITCH_RATIO), MAX_PITCH_RATIO))
+
+
+@dataclass
+class CloneResult:
+    """A cloned recording plus the measurements that describe it."""
+
+    samples: np.ndarray
+    sample_rate: int
+    source_f0: float
+    target_f0: float
+    pitch_ratio: float
+    source_centroid: float
+    target_centroid: float
+    achieved_centroid: float
+
+
+def clone_voice(samples: np.ndarray, sample_rate: int, model: VoiceModel) -> CloneResult:
+    """Reshape a base recording toward ``model``'s voice.
+
+    Pitch-shifts the recording to the model's mean F0, tilts its
+    spectrum toward the model's brightness, and peak-normalises.
+    Raises ``ValueError`` for empty input.
+    """
+    if len(samples) == 0:
+        raise ValueError("cannot clone empty audio")
+    source_f0, source_centroid = measure_voice(samples, sample_rate)
+    ratio = 1.0 if source_f0 <= 0 else clamp_pitch_ratio(model.mean_f0 / source_f0)
+    shifted = pitch_shift(samples, sample_rate, ratio) if ratio != 1.0 else samples.copy()
+    tilted = spectral_tilt(shifted, sample_rate, model.centroid_mean)
+    output = peak_normalize(tilted)
+    _, achieved_centroid = measure_voice(output, sample_rate)
+    return CloneResult(
+        samples=output,
+        sample_rate=sample_rate,
+        source_f0=source_f0,
+        target_f0=model.mean_f0,
+        pitch_ratio=ratio,
+        source_centroid=source_centroid,
+        target_centroid=model.centroid_mean,
+        achieved_centroid=achieved_centroid,
+    )
+
+
+def clone_utterance(
+    spec: SpeakerSpec,
+    model: VoiceModel,
+    duration_s: float = 3.0,
+    seed: int = 0,
+    sample_rate: int = 16000,
+) -> tuple[np.ndarray, SpeakerSpec]:
+    """Synthesize an utterance in the cloned voice, from parameters.
+
+    The synthesis-side path: the base speaker's pitch becomes the
+    model's mean F0 and its formants are scaled by the ratio of the
+    target brightness to the base speaker's measured brightness
+    (probed on a 1 s utterance, clamped to [0.5, 2.0]). Returns the
+    samples and the adapted speaker spec. This is the path the
+    text-to-speech stage will drive.
+    """
+    probe = synthesize_utterance(spec, duration_s=1.0, seed=seed, sample_rate=sample_rate)
+    _, source_centroid = measure_voice(probe, sample_rate)
+    scale = 1.0
+    if source_centroid > 0 and model.centroid_mean > 0:
+        scale = float(min(max(model.centroid_mean / source_centroid, 0.5), 2.0))
+    adapted = SpeakerSpec(
+        name=f"{spec.name}-as-{model.name}",
+        base_f0=model.mean_f0,
+        formants=tuple(float(formant * scale) for formant in spec.formants),
+        noise_level=spec.noise_level,
+    )
+    samples = synthesize_utterance(adapted, duration_s, seed, sample_rate)
+    return samples, adapted

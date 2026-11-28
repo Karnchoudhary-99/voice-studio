@@ -116,6 +116,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Minimum similarity to report (default 0.95).",
     )
 
+    lib_import_dir = library_sub.add_parser(
+        "import-dir", help="Import every voice JSON in a directory."
+    )
+    lib_import_dir.add_argument("directory", help="Directory of voice JSON files.")
+    lib_import_dir.add_argument(
+        "--overwrite", action="store_true", help="Replace voices with the same names."
+    )
+
+    lib_prune = library_sub.add_parser(
+        "prune", help="Remove near-duplicate voices, keeping one of each pair."
+    )
+    lib_prune.add_argument(
+        "--threshold",
+        type=float,
+        default=0.95,
+        help="Minimum similarity to prune (default 0.95).",
+    )
+    lib_prune.add_argument(
+        "--keep",
+        choices=["first", "newest"],
+        default="first",
+        help="Which voice of a pair to keep (default first).",
+    )
+
     library_sub.add_parser("stats", help="Show library summary statistics.")
 
     lib_search = library_sub.add_parser("search", help="Search voices by name or tag.")
@@ -340,6 +364,23 @@ def _library_cmd(args: argparse.Namespace) -> int:
             return 0
         for first, second, similarity in pairs:
             print(f"{first} ~ {second}: similarity {similarity:.3f}")
+        return 0
+    if command == "import-dir":
+        result = library.import_dir(args.directory, overwrite=args.overwrite)
+        print(f"Imported {len(result['imported'])} voice(s): {', '.join(result['imported'])}")
+        if result["skipped"]:
+            print(f"Skipped {len(result['skipped'])} file(s): {', '.join(result['skipped'])}")
+        return 0
+    if command == "prune":
+        try:
+            removed = library.prune_duplicates(threshold=args.threshold, keep=args.keep)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if not removed:
+            print(f"No near-duplicate voices above similarity {args.threshold:.2f}.")
+            return 0
+        print(f"Removed {len(removed)} duplicate voice(s): {', '.join(removed)}")
         return 0
     if command == "stats":
         print(library.describe_stats())

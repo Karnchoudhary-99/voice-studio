@@ -10,7 +10,7 @@ reference recording, then speak any text in that voice.
 - [x] Project scaffold (README roadmap, license, gitignore, CI)
 - [x] Reference voice analysis (speaker embedding from a short clip)
 - [x] Few-shot voice cloning (adapt a base TTS voice to the reference)
-- [ ] Text-to-speech synthesis (speak arbitrary text in the cloned voice)
+- [x] Text-to-speech synthesis (speak arbitrary text in the cloned voice)
 - [ ] Voice library (save, list, and manage cloned voices)
 - [ ] Quality evaluation (similarity scoring vs the reference)
 - [ ] CLI + demo
@@ -94,6 +94,39 @@ in the first version (pitch moved by 1/ratio), and the 25 ms pitch
 tracker cannot read F0 below ~100 Hz — the Hann window kills the
 autocorrelation at a two-period lag — so clone measurements use
 50 ms frames for pitch.
+
+## Text-to-speech synthesis
+
+```bash
+# Speak text in the cloned voice (profile from `analyze --save`).
+voice-studio speak bob.json "Hello world, can you hear me?" --out spoken.wav
+
+# Run the full demo (statement + question in speaker B's voice):
+python examples/speak_demo.py
+```
+
+Speaking is three steps: the text is normalised (lower-cased,
+digits spelled out, unsupported characters dropped), planned into
+timed segments — one per letter, vowels longest, fricatives as
+shaped noise, pauses at commas and sentence ends — with a
+sentence-level pitch contour (statements drift down, questions rise
+to 1.25x), then rendered as harmonic stacks shaped by the cloned
+voice's adapted formants, so the output carries the speaker's
+timbre and pitch.
+
+Measured on the synthetic speakers (speaker B, target 190 Hz):
+
+| Text | Pitch | Similarity to B |
+| --- | --- | --- |
+| "Hello world, this is voice cloning on Mars." | 177 Hz | 0.924 |
+| "Can you hear me now?" | 214 Hz | 0.905 |
+
+The statement sits below target and the question above it on
+purpose — that is the prosody contour, not an error. Output is
+deterministic for a fixed seed. One more thing the tests caught:
+tabs were stripped before whitespace was collapsed, gluing words
+together — whitespace is normalised before unsupported characters
+are dropped now.
 
 ## Honest limitations
 

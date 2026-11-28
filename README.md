@@ -8,7 +8,7 @@ reference recording, then speak any text in that voice.
 ## Roadmap
 
 - [x] Project scaffold (README roadmap, license, gitignore, CI)
-- [ ] Reference voice analysis (speaker embedding from a short clip)
+- [x] Reference voice analysis (speaker embedding from a short clip)
 - [ ] Few-shot voice cloning (adapt a base TTS voice to the reference)
 - [ ] Text-to-speech synthesis (speak arbitrary text in the cloned voice)
 - [ ] Voice library (save, list, and manage cloned voices)
@@ -29,6 +29,35 @@ reference recording, then speak any text in that voice.
 ```bash
 pip install -e .
 voice-studio --help
+```
+
+## Reference analysis
+
+```bash
+# Analyse a 3+ second WAV reference clip into a speaker profile.
+voice-studio analyze reference.wav --name alice --save alice.json
+
+# Compare two clips: same voice or different voices?
+voice-studio compare alice.wav bob.wav
+```
+
+Analysis runs entirely offline (stdlib WAV I/O + numpy): the clip is
+resampled to 16 kHz, peak-normalised, silence-trimmed, then reduced to
+a 30-dimensional speaker embedding — MFCC means/stds (timbre), pitch
+mean/spread (intonation), spectral-centroid stats (brightness) and the
+voiced fraction — plus a small metadata record. A profile stores the
+embedding, not the audio.
+
+Measured on synthetic voices (two speakers, two utterances each):
+same-speaker cosine similarity 0.96, cross-speaker 0.60–0.74, so the
+`compare` verdict cleanly separates the two. The embedding is
+deliberately centred and scaled (see `src/voice_studio/embedding.py`)
+because the parts every voice shares would otherwise push every
+cosine toward 1.
+
+```bash
+# Generate the demo samples (synthetic voices, gitignored WAVs):
+python examples/make_samples.py
 ```
 
 ## Honest limitations

@@ -11,7 +11,7 @@ reference recording, then speak any text in that voice.
 - [x] Reference voice analysis (speaker embedding from a short clip)
 - [x] Few-shot voice cloning (adapt a base TTS voice to the reference)
 - [x] Text-to-speech synthesis (speak arbitrary text in the cloned voice)
-- [ ] Voice library (save, list, and manage cloned voices)
+- [x] Voice library (save, list, and manage cloned voices)
 - [ ] Quality evaluation (similarity scoring vs the reference)
 - [ ] CLI + demo
 
@@ -127,6 +127,41 @@ deterministic for a fixed seed. One more thing the tests caught:
 tabs were stripped before whitespace was collapsed, gluing words
 together — whitespace is normalised before unsupported characters
 are dropped now.
+
+## Voice library
+
+```bash
+# Save a profile into the library (default: ~/.voice-studio/library).
+voice-studio library add alice.json --tags narrator,warm --notes "Demo voice"
+
+# List, show, search, or remove voices.
+voice-studio library list
+voice-studio --list-voices
+voice-studio library show Alice
+voice-studio library search narrator
+voice-studio library remove Bob
+
+# Find the voices closest to a new profile.
+voice-studio library similar alice-2.json --top 3
+
+# Share one voice, or the whole library, as portable JSON.
+voice-studio library export Alice --out alice-voice.json
+voice-studio library import alice-voice.json
+voice-studio library export-pack --out voices-pack.json
+voice-studio library import-pack voices-pack.json
+```
+
+A library is a directory with one JSON file per voice: the speaker
+profile (embedding + measurements, no raw audio) plus tags, a note,
+and the date it was added. Point at a different library with
+`--library <dir>` or the `VOICE_STUDIO_LIBRARY` environment variable.
+Names are unique case-insensitively, and importing a pack aborts
+before writing anything if a name already exists (unless
+`--overwrite` is given). Run the demo:
+
+```bash
+python examples/library_demo.py
+```
 
 ## Honest limitations
 

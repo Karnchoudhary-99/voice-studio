@@ -168,6 +168,35 @@ class VoiceLibrary:
     def __contains__(self, name: str) -> bool:
         return name.lower() in self._load_all()
 
+    # --- search and similarity --------------------------------------------
+
+    def search(self, query: str) -> list[LibraryEntry]:
+        """Voices whose name or any tag contains ``query`` (case-insensitive)."""
+        needle = query.lower()
+        return [
+            entry
+            for entry in self.list_voices()
+            if needle in entry.name.lower()
+            or any(needle in tag.lower() for tag in entry.tags)
+        ]
+
+    def find_similar(
+        self, profile: SpeakerProfile, top_n: int = 3
+    ) -> list[tuple[str, float]]:
+        """The ``top_n`` library voices closest to ``profile``'s embedding.
+
+        Returns ``(name, similarity)`` pairs, highest similarity first.
+        The profile's own voice (same name) is excluded, so the result
+        answers "which other voices sound like this one?".
+        """
+        scored = [
+            (entry.name, cosine_similarity(profile.embedding, entry.profile.embedding))
+            for entry in self.list_voices()
+            if entry.name.lower() != profile.name.lower()
+        ]
+        scored.sort(key=lambda item: item[1], reverse=True)
+        return scored[: max(0, top_n)]
+
 
 def describe_entry(entry: LibraryEntry) -> str:
     """One-line human-readable summary of a library voice."""

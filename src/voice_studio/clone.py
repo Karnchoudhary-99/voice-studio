@@ -340,6 +340,33 @@ def clone_voice(samples: np.ndarray, sample_rate: int, model: VoiceModel) -> Clo
     )
 
 
+def adapt_speaker_spec(
+    spec: SpeakerSpec,
+    model: VoiceModel,
+    seed: int = 0,
+    sample_rate: int = 16000,
+) -> SpeakerSpec:
+    """Adapt a base speaker's pitch and formants to ``model``'s voice.
+
+    The base speaker's pitch becomes the model's mean F0 and its
+    formants are scaled by the ratio of the target brightness to the
+    base speaker's measured brightness (probed on a 1 s utterance,
+    clamped to [0.5, 2.0]). Shared by the waveform-clone path and
+    the text-to-speech stage.
+    """
+    probe = synthesize_utterance(spec, duration_s=1.0, seed=seed, sample_rate=sample_rate)
+    _, source_centroid = measure_voice(probe, sample_rate)
+    scale = 1.0
+    if source_centroid > 0 and model.centroid_mean > 0:
+        scale = float(min(max(model.centroid_mean / source_centroid, 0.5), 2.0))
+    return SpeakerSpec(
+        name=f"{spec.name}-as-{model.name}",
+        base_f0=model.mean_f0,
+        formants=tuple(float(formant * scale) for formant in spec.formants),
+        noise_level=spec.noise_level,
+    )
+
+
 def clone_utterance(
     spec: SpeakerSpec,
     model: VoiceModel,
@@ -356,16 +383,6 @@ def clone_utterance(
     samples and the adapted speaker spec. This is the path the
     text-to-speech stage will drive.
     """
-    probe = synthesize_utterance(spec, duration_s=1.0, seed=seed, sample_rate=sample_rate)
-    _, source_centroid = measure_voice(probe, sample_rate)
-    scale = 1.0
-    if source_centroid > 0 and model.centroid_mean > 0:
-        scale = float(min(max(model.centroid_mean / source_centroid, 0.5), 2.0))
-    adapted = SpeakerSpec(
-        name=f"{spec.name}-as-{model.name}",
-        base_f0=model.mean_f0,
-        formants=tuple(float(formant * scale) for formant in spec.formants),
-        noise_level=spec.noise_level,
-    )
+    adapted = adapt_speaker_spec(spec, model, seed=seed, sample_rate=sample_rate)
     samples = synthesize_utterance(adapted, duration_s, seed, sample_rate)
     return samples, adapted

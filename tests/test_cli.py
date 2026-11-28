@@ -109,3 +109,35 @@ def test_cli_clone_missing_audio_returns_error(tmp_path, capsys):
         == 2
     )
     assert "error:" in capsys.readouterr().err
+
+
+def test_cli_speak_writes_wav(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    capsys.readouterr()
+    out_path = tmp_path / "spoken.wav"
+    assert (
+        main(["speak", str(profile_path), "Hello world, this is a test.", "--out", str(out_path)])
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Speaking (6 words" in out
+    assert "Pitch:" in out
+    assert "Similarity to reference voice:" in out
+    assert "Spoken audio written to" in out
+    assert out_path.exists()
+    assert out_path.stat().st_size > 1000
+
+
+def test_cli_speak_missing_profile_returns_error(tmp_path, capsys):
+    assert main(["speak", "/nonexistent/nope.json", "hello", "--out", str(tmp_path / "x.wav")]) == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_cli_speak_unspeakable_text_returns_error(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    assert main(["speak", str(profile_path), "...", "--out", str(tmp_path / "x.wav")]) == 2
+    assert "error:" in capsys.readouterr().err

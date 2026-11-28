@@ -9,6 +9,7 @@ from voice_studio.analyze import SpeakerProfile, analyze_reference, describe
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.tts import speak
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -44,6 +45,14 @@ def build_parser() -> argparse.ArgumentParser:
     clone.add_argument("profile", help="Speaker profile JSON (from `analyze --save`).")
     clone.add_argument("wav", help="Base WAV recording to reshape into the cloned voice.")
     clone.add_argument("--out", required=True, help="Path for the cloned WAV output.")
+
+    speak = subparsers.add_parser(
+        "speak", help="Speak text in a cloned voice (from a speaker profile)."
+    )
+    speak.add_argument("profile", help="Speaker profile JSON (from `analyze --save`).")
+    speak.add_argument("text", help="Text to speak.")
+    speak.add_argument("--out", required=True, help="Path for the spoken WAV output.")
+    speak.add_argument("--seed", type=int, default=0, help="Random seed (default 0).")
     return parser
 
 
@@ -119,6 +128,27 @@ def _clone(args: argparse.Namespace) -> int:
     return 0
 
 
+def _speak(args: argparse.Namespace) -> int:
+    try:
+        profile = SpeakerProfile.load(args.profile)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: cannot load profile {args.profile!r}: {exc}", file=sys.stderr)
+        return 2
+    model = VoiceModel.from_profile(profile)
+    try:
+        result = speak(args.text, model, seed=args.seed)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    write_wav(args.out, result.samples, TARGET_SAMPLE_RATE)
+    print(describe_model(model))
+    print(f"Speaking ({result.n_words} words, {result.duration_s:.1f}s): {result.text!r}")
+    print(f"Pitch: {result.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
+    print(f"Similarity to reference voice: {result.similarity:.3f}")
+    print(f"Spoken audio written to {args.out}")
+    return 0
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "analyze":
@@ -127,6 +157,8 @@ def main(argv=None) -> int:
         return _compare(args)
     if args.command == "clone":
         return _clone(args)
+    if args.command == "speak":
+        return _speak(args)
     if args.list_voices:
         print("No cloned voices yet — record a reference clip first.")
         return 0

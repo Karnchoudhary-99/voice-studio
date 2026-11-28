@@ -40,6 +40,12 @@ def model_b() -> VoiceModel:
     return VoiceModel.from_profile(profile)
 
 
+@pytest.fixture(scope="module")
+def model_a() -> VoiceModel:
+    profile = analyze_reference("examples/samples/speaker-a-1.wav", name="speaker-a").profile
+    return VoiceModel.from_profile(profile)
+
+
 def test_build_voice_model_from_profile(model_b: VoiceModel) -> None:
     assert model_b.name == "speaker-b"
     # Speaker B is synthesised at 205 Hz with per-syllable wander.
@@ -112,6 +118,18 @@ def test_spectral_tilt_moves_centroid() -> None:
     darker = spectral_tilt(utterance, SAMPLE_RATE, 1200.0)
     _, dark_centroid = measure_voice(darker, SAMPLE_RATE)
     assert dark_centroid < original - 50.0
+
+
+def test_downward_clone_reaches_brightness_target(model_a: VoiceModel) -> None:
+    """A B->A clone (pitch ratio ~0.5) must land near the target centroid.
+
+    The old ±2.5 tilt grid could not brighten a halved spectrum
+    enough and left the clone 16% below the target brightness.
+    """
+    utterance = synthesize_utterance(SPEAKER_B, duration_s=3.0, seed=7)
+    result = clone_voice(utterance, SAMPLE_RATE, model_a)
+    assert result.pitch_ratio < 0.6
+    assert abs(result.achieved_centroid - result.target_centroid) / result.target_centroid < 0.10
 
 
 def test_clone_voice_moves_f0_toward_target(model_b: VoiceModel) -> None:

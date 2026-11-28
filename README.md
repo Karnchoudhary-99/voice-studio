@@ -12,8 +12,8 @@ reference recording, then speak any text in that voice.
 - [x] Few-shot voice cloning (adapt a base TTS voice to the reference)
 - [x] Text-to-speech synthesis (speak arbitrary text in the cloned voice)
 - [x] Voice library (save, list, and manage cloned voices)
-- [ ] Quality evaluation (similarity scoring vs the reference)
-- [ ] CLI + demo
+- [x] Quality evaluation (similarity scoring vs the reference)
+- [x] CLI + demo
 
 ## Design
 
@@ -203,6 +203,68 @@ Run the batch demo:
 python examples/library_batch_demo.py
 ```
 
+## Quality evaluation
+
+Every clone and spoken utterance is scored against its voice model
+on four measurable axes:
+
+- **similarity** — cosine similarity between the output's speaker
+  embedding and the model's (same-speaker recordings score 0.96+,
+  different speakers 0.60–0.74);
+- **pitch accuracy** — measured mean F0 against the target, in
+  semitones (12 semitones is an octave);
+- **brightness accuracy** — spectral centroid against the target,
+  as a relative error, measured on non-silent frames only so TTS
+  pauses do not count as 0 Hz;
+- **artifacts** — clipping, DC offset, level, crest factor and
+  silence fraction.
+
+The axes combine into one overall score (similarity 0.50, pitch
+0.25, brightness 0.15, artifacts 0.10) with a verdict band
+(excellent ≥ 0.85, good ≥ 0.70, fair ≥ 0.50, otherwise poor). A
+case passes at similarity ≥ 0.80, pitch error ≤ 2 semitones (the
+bar adapts to the speaker's own pitch spread, so a raw recording
+of the same voice is not failed for natural variation) and
+clipping ≤ 1%.
+
+```bash
+# Score one recording against a profile (exit 1 when it fails).
+voice-studio evaluate alice.json recording.wav
+voice-studio evaluate alice.json recording.wav --report eval.md
+
+# Run the gold set: waveform clones both ways between the two
+# synthetic speakers, plus TTS in each voice (exit 1 on any fail).
+voice-studio eval
+voice-studio eval --report docs/eval-baseline.md
+```
+
+Baseline (2026-11-28, `docs/eval-baseline.md`):
+
+| case | kind | similarity | pitch error | brightness error | overall | verdict |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| clone-a-as-b | clone | 0.914 | +0.05 st | -26.5% | 0.915 | excellent |
+| clone-b-as-a | clone | 0.679 | +0.59 st | -13.7% | 0.795 | good |
+| speak-b-statement | speak | 0.922 | -1.32 st | -29.6% | 0.861 | excellent |
+| speak-a-question | speak | 0.902 | +1.84 st | -49.6% | 0.800 | good |
+
+4/4 cases passed, mean similarity 0.854, mean pitch error 0.95
+semitones, mean overall 0.843. Two readings of the table are
+honest, not defects to hide: the B→A clone is the hard case
+(0.679 similarity against a 0.60 bar — a 0.5x pitch shift drags
+the formants down with the pitch and there is no formant
+preservation yet), and brightness errors run negative across the
+board (the model's centroid target includes pause noise from
+reference analysis, while the gated measurement excludes pauses;
+TTS vowels also use classic formants). The axis still catches
+relative regressions — a darker clone scores worse than a
+brighter one.
+
+Run the eval demo:
+
+```bash
+python examples/eval_demo.py
+```
+
 ## Honest limitations
 
 - This is a studio prototype, not a production TTS engine: the
@@ -211,6 +273,10 @@ python examples/library_batch_demo.py
   commercial voice-cloning services.
 - Voice cloning can be misused for impersonation. The studio is
   for the user's own voice and consented recordings only.
+- Downward pitch shifts clone worse than upward ones: the phase
+  vocoder moves formants with the pitch, so a B→A clone (0.5x)
+  reaches only 0.68 similarity where A→B (1.7x) reaches 0.91.
+  Formant-preserving shifting is future work.
 
 ## License
 

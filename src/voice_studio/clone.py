@@ -280,7 +280,10 @@ def spectral_tilt(samples: np.ndarray, sample_rate: int, target_centroid: float)
         return samples.astype(np.float32, copy=True)
     best = samples.astype(np.float32, copy=True)
     best_error = abs(current - target_centroid)
-    for slope in np.linspace(-2.5, 2.5, 21):
+    # The grid reaches ±4: a downward pitch shift halves the spectrum,
+    # so the tilt needs a strong brightening slope to pull the centroid
+    # back up to the target (a ±2.5 grid left B->A clones 16% dark).
+    for slope in np.linspace(-4.0, 4.0, 33):
         candidate = _apply_tilt(samples, sample_rate, float(slope))
         error = abs(_mean_centroid(candidate, sample_rate) - target_centroid)
         if error < best_error:

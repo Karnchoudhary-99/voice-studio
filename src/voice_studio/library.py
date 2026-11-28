@@ -153,6 +153,46 @@ class VoiceLibrary:
         entry = self.get(name)
         self._file_for(entry.name).unlink(missing_ok=True)
 
+    # --- management ---------------------------------------------------------
+
+    def rename(self, old_name: str, new_name: str) -> LibraryEntry:
+        """Rename a voice, moving its file; the display name changes too.
+
+        Raises ``KeyError`` for a missing voice and ``ValueError`` for
+        an empty or already-taken new name (case-insensitive).
+        """
+        entry = self.get(old_name)
+        if not new_name.strip():
+            raise ValueError("new voice name must not be empty")
+        if new_name.lower() in self._load_all() and new_name.lower() != old_name.lower():
+            raise ValueError(f"voice {new_name!r} already exists in the library")
+        old_file = self._file_for(entry.name)
+        entry.profile.name = new_name
+        new_file = self._file_for(new_name)
+        if new_file != old_file and new_file.exists():
+            raise ValueError(f"voice {new_name!r} collides on disk with another voice")
+        entry.save(new_file)
+        if new_file != old_file:
+            old_file.unlink(missing_ok=True)
+        return entry
+
+    def tag(self, name: str, *tags: str) -> LibraryEntry:
+        """Add tags to a voice (duplicates and blanks ignored)."""
+        entry = self.get(name)
+        for tag in tags:
+            cleaned = tag.strip()
+            if cleaned and cleaned not in entry.tags:
+                entry.tags.append(cleaned)
+        entry.save(self._file_for(entry.name))
+        return entry
+
+    def untag(self, name: str, *tags: str) -> LibraryEntry:
+        """Remove tags from a voice (missing tags ignored)."""
+        entry = self.get(name)
+        entry.tags = [tag for tag in entry.tags if tag not in {t.strip() for t in tags}]
+        entry.save(self._file_for(entry.name))
+        return entry
+
     def list_voices(self) -> list[LibraryEntry]:
         """All voices, sorted by name (case-insensitive)."""
         return sorted(self._load_all().values(), key=lambda entry: entry.name.lower())

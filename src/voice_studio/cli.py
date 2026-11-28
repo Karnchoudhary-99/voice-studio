@@ -166,6 +166,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lib_pack.add_argument("--out", required=True, help="Path for the pack JSON.")
 
+    lib_backup = library_sub.add_parser(
+        "backup", help="Write a timestamped pack backup of the library."
+    )
+    lib_backup.add_argument(
+        "--dir", help="Directory for the backup (default: the library's parent)."
+    )
+
     lib_unpack = library_sub.add_parser("import-pack", help="Import every voice in a pack file.")
     lib_unpack.add_argument("path", help="Pack JSON to import.")
     lib_unpack.add_argument(
@@ -425,6 +432,10 @@ def _library_cmd(args: argparse.Namespace) -> int:
     if command == "export-pack":
         library.export_pack(args.out)
         print(f"Exported {len(library)} voice(s) to {args.out}")
+        return 0
+    if command == "backup":
+        path = library.backup(args.dir)
+        print(f"Backed up {len(library)} voice(s) to {path}")
         return 0
     if command == "import-pack":
         try:

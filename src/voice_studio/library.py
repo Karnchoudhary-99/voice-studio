@@ -197,6 +197,71 @@ class VoiceLibrary:
         scored.sort(key=lambda item: item[1], reverse=True)
         return scored[: max(0, top_n)]
 
+    # --- export / import ----------------------------------------------------
+
+    def export(self, name: str, path: str | Path) -> Path:
+        """Write one voice's entry JSON to ``path``; returns the path."""
+        entry = self.get(name)
+        target = Path(path)
+        entry.save(target)
+        return target
+
+    def import_voice(
+        self, path: str | Path, overwrite: bool = False
+    ) -> LibraryEntry:
+        """Import a voice from a JSON file.
+
+        Accepts both a library entry file (``{"profile": ...}``) and a
+        plain speaker profile (``analyze --save`` output); the latter
+        is stored with no tags or notes.
+        """
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if "profile" in data:
+            entry = LibraryEntry.from_dict(data)
+        else:
+            entry = LibraryEntry(profile=SpeakerProfile.from_dict(data))
+        return self.add(
+            entry.profile, tags=entry.tags, notes=entry.notes, overwrite=overwrite
+        )
+
+    def export_pack(self, path: str | Path) -> Path:
+        """Write the whole library as one portable pack file."""
+        pack = {
+            "format": PACK_FORMAT,
+            "version": PACK_VERSION,
+            "voices": [entry.to_dict() for entry in self.list_voices()],
+        }
+        target = Path(path)
+        with open(target, "w", encoding="utf-8") as handle:
+            json.dump(pack, handle, indent=2)
+        return target
+
+    def import_pack(self, path: str | Path, overwrite: bool = False) -> list[str]:
+        """Import every voice in a pack file; returns the imported names.
+
+        Raises ``ValueError`` for files that are not voice-studio packs.
+        A duplicate name aborts the import before anything is written
+        unless ``overwrite`` is set.
+        """
+        with open(path, encoding="utf-8") as handle:
+            pack = json.load(handle)
+        if pack.get("format") != PACK_FORMAT or pack.get("version") != PACK_VERSION:
+            raise ValueError(f"{path!r} is not a voice-studio pack (format v{PACK_VERSION})")
+        entries = [LibraryEntry.from_dict(item) for item in pack.get("voices", [])]
+        if not overwrite:
+            existing = {name.lower() for name in self.names()}
+            clashes = [entry.name for entry in entries if entry.name.lower() in existing]
+            if clashes:
+                raise ValueError(
+                    f"pack voices already in library: {', '.join(clashes)} "
+                    "(re-run with overwrite to replace them)"
+                )
+        return [
+            self.add(entry.profile, tags=entry.tags, notes=entry.notes, overwrite=overwrite).name
+            for entry in entries
+        ]
+
 
 def describe_entry(entry: LibraryEntry) -> str:
     """One-line human-readable summary of a library voice."""

@@ -5,13 +5,13 @@ import pytest
 
 from voice_studio.analyze import analyze_reference
 from voice_studio.clone import VoiceModel
+from voice_studio.synth import SPEAKER_A, SPEAKER_B
 from voice_studio.tts import (
     MAX_TEXT_CHARS,
     normalize_text,
     plan_segments,
     speak,
 )
-from voice_studio.synth import SPEAKER_A, SPEAKER_B
 
 
 @pytest.fixture(scope="module")
@@ -42,7 +42,7 @@ def test_normalize_rejects_unspeakable_text(bad):
 
 
 def test_normalize_rejects_non_string_and_overlong():
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         normalize_text(42)
     with pytest.raises(ValueError):
         normalize_text("a" * (MAX_TEXT_CHARS + 1))

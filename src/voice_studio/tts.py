@@ -80,7 +80,7 @@ def normalize_text(text: str) -> str:
     speakable remains.
     """
     if not isinstance(text, str):
-        raise ValueError("text must be a string")
+        raise TypeError("text must be a string")
     if len(text) > MAX_TEXT_CHARS:
         raise ValueError(f"text is too long ({len(text)} chars, max {MAX_TEXT_CHARS})")
     lowered = text.lower()
@@ -132,20 +132,14 @@ def plan_segments(text: str, spec: SpeakerSpec) -> list[Segment]:
     sentence_start = 0
     for index, ch in enumerate(normalised):
         if ch in ".?!":
-            segments.append(
-                Segment("pause", ch, SENTENCE_PAUSE, spec.formants, 1.0)
-            )
+            segments.append(Segment("pause", ch, SENTENCE_PAUSE, spec.formants, 1.0))
             sentence_start = index + 1
             continue
         if ch == ",":
-            segments.append(
-                Segment("pause", ch, COMMA_PAUSE, spec.formants, 1.0)
-            )
+            segments.append(Segment("pause", ch, COMMA_PAUSE, spec.formants, 1.0))
             continue
         if ch == " ":
-            segments.append(
-                Segment("pause", ch, WORD_GAP, spec.formants, 1.0)
-            )
+            segments.append(Segment("pause", ch, WORD_GAP, spec.formants, 1.0))
             continue
         # Pitch contour: where are we inside the current sentence?
         sentence_end = next((e for e in ends if e >= index), len(normalised))
@@ -161,13 +155,9 @@ def plan_segments(text: str, spec: SpeakerSpec) -> list[Segment]:
         if ch in VOWEL_FORMANTS:
             f1, f2 = VOWEL_FORMANTS[ch]
             formants = (f1, f2, spec.formants[2])
-            segments.append(
-                Segment("vowel", ch, VOWEL_DURATION, formants, f0_factor)
-            )
+            segments.append(Segment("vowel", ch, VOWEL_DURATION, formants, f0_factor))
         elif ch in FRICATIVES:
-            segments.append(
-                Segment("fricative", ch, FRICATIVE_DURATION, spec.formants, f0_factor)
-            )
+            segments.append(Segment("fricative", ch, FRICATIVE_DURATION, spec.formants, f0_factor))
         else:
             segments.append(
                 Segment("voiced", ch, VOICED_CONSONANT_DURATION, spec.formants, f0_factor)
@@ -252,9 +242,7 @@ def speak(
         parts.append(_render_segment(segment, f0, rng, sample_rate))
     samples = peak_normalize(np.concatenate(parts).astype(np.float32))
     mean_f0, _ = measure_voice(samples, sample_rate)
-    similarity = float(
-        cosine_similarity(embed_samples(samples, sample_rate), model.embedding)
-    )
+    similarity = float(cosine_similarity(embed_samples(samples, sample_rate), model.embedding))
     return SpeakResult(
         samples=samples,
         sample_rate=sample_rate,

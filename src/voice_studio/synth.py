@@ -30,7 +30,7 @@ SPEAKER_A = SpeakerSpec("speaker-a", base_f0=120.0, formants=(700.0, 1200.0, 260
 SPEAKER_B = SpeakerSpec("speaker-b", base_f0=205.0, formants=(500.0, 1500.0, 2900.0))
 
 
-def _formant_weight(freqs: np.ndarray, formants: tuple[float, float, float]) -> np.ndarray:
+def formant_weight(freqs: np.ndarray, formants: tuple[float, float, float]) -> np.ndarray:
     """Resonance boost for harmonics near a formant frequency."""
     weight = np.zeros_like(freqs)
     for formant in formants:
@@ -61,7 +61,7 @@ def synthesize_utterance(
         t = np.arange(syllable_len, dtype=np.float64) / sample_rate
         harmonics = np.arange(1, N_HARMONICS + 1, dtype=np.float64)
         freqs = harmonics * f0
-        weights = _formant_weight(freqs, spec.formants) / harmonics
+        weights = formant_weight(freqs, spec.formants) / harmonics
         phases = rng.uniform(0, 2 * np.pi, size=N_HARMONICS)
         # Harmonic stack: sin(2*pi*f*t + phase) weighted by formants.
         syllable = (

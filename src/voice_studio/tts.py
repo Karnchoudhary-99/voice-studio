@@ -1,0 +1,264 @@
+"""Text-to-speech synthesis: speak arbitrary text in a cloned voice.
+
+The pipeline is deliberately first-principles (stdlib + numpy, like
+the rest of the studio):
+
+1. :func:`normalize_text` lower-cases, spells out digits and drops
+   anything unspeakable, so the planner only ever sees letters,
+   spaces and sentence punctuation.
+2. :func:`plan_segments` turns the normalised text into a timed
+   segment plan — one segment per letter plus pauses — with a
+   sentence-level pitch contour (declarative fall, question rise).
+3. :func:`speak` renders the plan with the cloned voice's adapted
+   speaker spec: each segment is a harmonic stack shaped by its
+   formants, so vowels carry the speaker's timbre and the measured
+   pitch tracks the model's mean F0.
+
+Quality will not match a neural TTS engine — the honest limits in
+the README apply — but the output is deterministic, offline, and
+measurably in the cloned voice (see the similarity numbers in the
+demo and the tests).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+import numpy as np
+
+from voice_studio.audio import TARGET_SAMPLE_RATE, peak_normalize
+from voice_studio.clone import VoiceModel, adapt_speaker_spec, measure_voice
+from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.synth import N_HARMONICS, SPEAKER_A, SpeakerSpec, formant_weight
+
+# --- Text normalisation ------------------------------------------------
+
+_DIGIT_WORDS = {
+    "0": "zero",
+    "1": "one",
+    "2": "two",
+    "3": "three",
+    "4": "four",
+    "5": "five",
+    "6": "six",
+    "7": "seven",
+    "8": "eight",
+    "9": "nine",
+}
+
+# Classic vowel formants (F1, F2) in Hz — the third formant comes from
+# the cloned speaker, so each vowel keeps the speaker's brightness.
+VOWEL_FORMANTS = {
+    "a": (730.0, 1090.0),
+    "e": (530.0, 1840.0),
+    "i": (270.0, 2290.0),
+    "o": (570.0, 840.0),
+    "u": (300.0, 870.0),
+}
+
+# Unvoiced fricatives are rendered as shaped noise, not harmonics.
+FRICATIVES = frozenset("sfh")
+
+# Segment durations in seconds.
+VOWEL_DURATION = 0.14
+VOICED_CONSONANT_DURATION = 0.07
+FRICATIVE_DURATION = 0.09
+WORD_GAP = 0.06
+COMMA_PAUSE = 0.20
+SENTENCE_PAUSE = 0.35
+
+MAX_TEXT_CHARS = 2000
+
+
+def normalize_text(text: str) -> str:
+    """Normalise raw text into the speakable alphabet.
+
+    Lower-cases, spells out digits, keeps ``a-z``, spaces and the
+    punctuation ``.,?!`` (plus the apostrophe, which is dropped), and
+    collapses repeated whitespace. Raises ``ValueError`` when nothing
+    speakable remains.
+    """
+    if not isinstance(text, str):
+        raise ValueError("text must be a string")
+    if len(text) > MAX_TEXT_CHARS:
+        raise ValueError(f"text is too long ({len(text)} chars, max {MAX_TEXT_CHARS})")
+    lowered = text.lower()
+    spelled = "".join(_DIGIT_WORDS.get(ch, ch) for ch in lowered)
+    # Apostrophes vanish (don't -> dont); hyphens become word gaps.
+    spelled = spelled.replace("'", "").replace("-", " ")
+    kept = re.sub(r"[^a-z .,?!]", "", spelled)
+    normalised = re.sub(r"\s+", " ", kept).strip()
+    if not re.search(r"[a-z]", normalised):
+        raise ValueError("text has nothing speakable in it")
+    return normalised
+
+
+# --- Segment planning --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One timed unit of speech: a letter, or a pause."""
+
+    kind: str  # "vowel" | "voiced" | "fricative" | "pause"
+    text: str
+    duration_s: float
+    formants: tuple[float, float, float]
+    f0_factor: float
+
+
+def _sentence_ends(text: str) -> list[int]:
+    """Indices of sentence-final punctuation marks in ``text``."""
+    return [i for i, ch in enumerate(text) if ch in ".?!"]
+
+
+def plan_segments(text: str, spec: SpeakerSpec) -> list[Segment]:
+    """Turn normalised text into a timed segment plan.
+
+    Each letter becomes a segment (vowels longer, fricatives noisy),
+    spaces become short gaps, commas a medium pause and sentence ends
+    a long one. The pitch contour is sentence-level: a declarative
+    sentence drifts down to 0.85x by its final vowel, a question
+    rises to 1.25x, and the contour is flat (1.0) for exclamations.
+    """
+    normalised = normalize_text(text)
+    ends = _sentence_ends(normalised)
+    segments: list[Segment] = []
+    # Position of each character inside its sentence, for the contour.
+    sentence_start = 0
+    for index, ch in enumerate(normalised):
+        if ch in ".?!":
+            segments.append(
+                Segment("pause", ch, SENTENCE_PAUSE, spec.formants, 1.0)
+            )
+            sentence_start = index + 1
+            continue
+        if ch == ",":
+            segments.append(
+                Segment("pause", ch, COMMA_PAUSE, spec.formants, 1.0)
+            )
+            continue
+        if ch == " ":
+            segments.append(
+                Segment("pause", ch, WORD_GAP, spec.formants, 1.0)
+            )
+            continue
+        # Pitch contour: where are we inside the current sentence?
+        sentence_end = next((e for e in ends if e >= index), len(normalised))
+        span = max(sentence_end - sentence_start, 1)
+        progress = (index - sentence_start) / span
+        end_mark = normalised[sentence_end] if sentence_end < len(normalised) else "."
+        if end_mark == "?":
+            f0_factor = 1.0 + 0.25 * progress
+        elif end_mark == ".":
+            f0_factor = 1.0 - 0.15 * progress
+        else:
+            f0_factor = 1.0
+        if ch in VOWEL_FORMANTS:
+            f1, f2 = VOWEL_FORMANTS[ch]
+            formants = (f1, f2, spec.formants[2])
+            segments.append(
+                Segment("vowel", ch, VOWEL_DURATION, formants, f0_factor)
+            )
+        elif ch in FRICATIVES:
+            segments.append(
+                Segment("fricative", ch, FRICATIVE_DURATION, spec.formants, f0_factor)
+            )
+        else:
+            segments.append(
+                Segment("voiced", ch, VOICED_CONSONANT_DURATION, spec.formants, f0_factor)
+            )
+    return segments
+
+
+# --- Rendering ---------------------------------------------------------
+
+
+def _render_segment(
+    segment: Segment,
+    f0: float,
+    rng: np.random.Generator,
+    sample_rate: int,
+) -> np.ndarray:
+    """Render one segment as float64 samples."""
+    n_samples = max(1, int(segment.duration_s * sample_rate))
+    t = np.arange(n_samples, dtype=np.float64) / sample_rate
+    if segment.kind == "pause":
+        return np.zeros(n_samples, dtype=np.float64)
+    if segment.kind == "fricative":
+        # Shaped noise: white noise with its slow wander removed, so
+        # the energy sits high like a real /s/ or /f/.
+        noise = rng.normal(0, 1.0, size=n_samples)
+        smoothed = np.convolve(noise, np.ones(8) / 8.0, mode="same")
+        burst = (noise - smoothed) * 0.35
+        envelope = np.minimum(1.0, t / 0.01) * np.exp(-2.0 * t / max(t[-1], 1e-6))
+        return burst * envelope
+    harmonics = np.arange(1, N_HARMONICS + 1, dtype=np.float64)
+    freqs = harmonics * f0
+    weights = formant_weight(freqs, segment.formants) / harmonics
+    phases = rng.uniform(0, 2 * np.pi, size=N_HARMONICS)
+    voiced = (
+        weights[:, None] * np.sin(2 * np.pi * freqs[:, None] * t[None, :] + phases[:, None])
+    ).sum(axis=0)
+    if segment.kind == "voiced":
+        # Consonants are shorter and quieter than vowels.
+        voiced *= 0.55
+    envelope = np.minimum(1.0, t / 0.01) * np.exp(-1.5 * t / max(t[-1], 1e-6))
+    return voiced * envelope
+
+
+@dataclass
+class SpeakResult:
+    """Spoken text plus the measurements that describe it."""
+
+    samples: np.ndarray
+    sample_rate: int
+    text: str
+    duration_s: float
+    n_words: int
+    mean_f0: float
+    similarity: float
+    adapted_spec: SpeakerSpec
+
+
+def speak(
+    text: str,
+    model: VoiceModel,
+    seed: int = 0,
+    sample_rate: int = TARGET_SAMPLE_RATE,
+    base_spec: SpeakerSpec = SPEAKER_A,
+) -> SpeakResult:
+    """Speak ``text`` in ``model``'s cloned voice.
+
+    Adapts the base speaker to the model (pitch + formants), plans
+    the segments with prosody, renders them, and measures the result
+    against the model (mean F0 and embedding similarity). Raises
+    ``ValueError`` for unspeakable or over-long text.
+    """
+    normalised = normalize_text(text)
+    adapted = adapt_speaker_spec(base_spec, model, seed=seed, sample_rate=sample_rate)
+    segments = plan_segments(normalised, adapted)
+    rng = np.random.default_rng(seed)
+    parts: list[np.ndarray] = []
+    for segment in segments:
+        # A little deterministic per-segment pitch wander, like the
+        # syllable drift in synthesize_utterance.
+        wander = float(rng.uniform(0.97, 1.03))
+        f0 = adapted.base_f0 * segment.f0_factor * wander
+        parts.append(_render_segment(segment, f0, rng, sample_rate))
+    samples = peak_normalize(np.concatenate(parts).astype(np.float32))
+    mean_f0, _ = measure_voice(samples, sample_rate)
+    similarity = float(
+        cosine_similarity(embed_samples(samples, sample_rate), model.embedding)
+    )
+    return SpeakResult(
+        samples=samples,
+        sample_rate=sample_rate,
+        text=normalised,
+        duration_s=len(samples) / sample_rate,
+        n_words=len(normalised.split()),
+        mean_f0=mean_f0,
+        similarity=similarity,
+        adapted_spec=adapted,
+    )

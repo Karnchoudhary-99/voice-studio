@@ -1,0 +1,157 @@
+"""WAV loading, resampling, and basic signal conditioning.
+
+Everything here uses the standard library plus numpy, so reference
+analysis works with no extra audio dependencies. Only uncompressed
+PCM WAV files are supported — the format a reference recording is
+most likely to arrive in.
+"""
+
+from __future__ import annotations
+
+import wave
+
+import numpy as np
+
+TARGET_SAMPLE_RATE = 16000
+
+
+class AudioError(ValueError):
+    """Raised when an audio file cannot be read or used."""
+
+
+def write_wav(path: str, samples: np.ndarray, sample_rate: int) -> None:
+    """Write float samples in [-1, 1] as 16-bit PCM mono WAV."""
+    clipped = np.clip(samples, -1.0, 1.0)
+    data = (clipped * 32767.0).astype("<i2").tobytes()
+    with wave.open(path, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(data)
+
+
+def load_wav(path: str) -> tuple[np.ndarray, int]:
+    """Load a PCM WAV file as float32 samples in [-1, 1].
+
+    Multi-channel audio is downmixed to mono by averaging channels.
+    Returns ``(samples, sample_rate)``.
+    """
+    try:
+        with wave.open(path, "rb") as wav:
+            n_channels = wav.getnchannels()
+            sample_width = wav.getsampwidth()
+            sample_rate = wav.getframerate()
+            n_frames = wav.getnframes()
+            raw = wav.readframes(n_frames)
+    except (wave.Error, OSError, EOFError) as exc:
+        raise AudioError(f"cannot read WAV file {path!r}: {exc}") from exc
+
+    if sample_width == 1:
+        # 8-bit PCM is unsigned, centred on 128.
+        data = np.frombuffer(raw, dtype=np.uint8).astype(np.float32)
+        samples = (data - 128.0) / 128.0
+    elif sample_width == 2:
+        data = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+        samples = data / 32768.0
+    elif sample_width == 3:
+        # 24-bit PCM: little-endian, sign-extend by hand.
+        raw_bytes = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3)
+        ints = (
+            raw_bytes[:, 0].astype(np.int32)
+            | (raw_bytes[:, 1].astype(np.int32) << 8)
+            | (raw_bytes[:, 2].astype(np.int32) << 16)
+        )
+        ints = np.where(ints >= 1 << 23, ints - (1 << 24), ints)
+        samples = ints.astype(np.float32) / 8388608.0
+    elif sample_width == 4:
+        data = np.frombuffer(raw, dtype="<i4").astype(np.float32)
+        samples = data / 2147483648.0
+    else:
+        raise AudioError(f"unsupported sample width {sample_width} bytes in {path!r}")
+
+    if n_channels > 1:
+        samples = samples.reshape(-1, n_channels).mean(axis=1)
+    return np.ascontiguousarray(samples, dtype=np.float32), sample_rate
+
+
+def resample(samples: np.ndarray, sample_rate: int, target_rate: int) -> np.ndarray:
+    """Resample by linear interpolation (identity when rates match)."""
+    if sample_rate == target_rate:
+        return samples.astype(np.float32, copy=True)
+    if len(samples) == 0:
+        return samples.astype(np.float32, copy=True)
+    duration = len(samples) / sample_rate
+    n_target = max(1, round(duration * target_rate))
+    old_positions = np.arange(len(samples), dtype=np.float64)
+    new_positions = np.linspace(0, len(samples) - 1, n_target)
+    return np.interp(new_positions, old_positions, samples).astype(np.float32)
+
+
+def peak_normalize(samples: np.ndarray, peak: float = 0.9) -> np.ndarray:
+    """Scale so the largest absolute sample equals ``peak`` (no-op on silence)."""
+    max_amp = float(np.max(np.abs(samples))) if len(samples) else 0.0
+    if max_amp == 0.0:
+        return samples.astype(np.float32, copy=True)
+    return (samples * (peak / max_amp)).astype(np.float32)
+
+
+def frame_signal(
+    samples: np.ndarray,
+    sample_rate: int,
+    frame_ms: float = 25.0,
+    hop_ms: float = 10.0,
+) -> np.ndarray:
+    """Split audio into overlapping Hann-windowed frames.
+
+    Returns an array of shape ``(n_frames, frame_length)``. Short
+    trailing audio that cannot fill a frame is dropped.
+    """
+    frame_len = max(1, round(sample_rate * frame_ms / 1000.0))
+    hop_len = max(1, round(sample_rate * hop_ms / 1000.0))
+    if len(samples) < frame_len:
+        return np.empty((0, frame_len), dtype=np.float32)
+    n_frames = 1 + (len(samples) - frame_len) // hop_len
+    indices = np.arange(frame_len)[None, :] + hop_len * np.arange(n_frames)[:, None]
+    frames = samples[indices].astype(np.float32)
+    window = np.hanning(frame_len).astype(np.float32)
+    return frames * window
+
+
+def frame_energy(frames: np.ndarray) -> np.ndarray:
+    """Mean squared amplitude per frame."""
+    if frames.size == 0:
+        return np.empty(0, dtype=np.float32)
+    return np.mean(frames.astype(np.float64) ** 2, axis=1)
+
+
+def trim_silence(
+    samples: np.ndarray,
+    sample_rate: int,
+    threshold_db: float = -40.0,
+    margin_ms: float = 100.0,
+) -> np.ndarray:
+    """Trim leading/trailing silence using frame-energy thresholding.
+
+    A frame counts as speech when its energy is within ``threshold_db``
+    of the loudest frame. A short margin is kept on both sides so
+    onsets and offsets are not clipped.
+    """
+    if len(samples) == 0:
+        return samples
+    frames = frame_signal(samples, sample_rate)
+    if len(frames) == 0:
+        return samples
+    energies = frame_energy(frames)
+    peak = float(np.max(energies))
+    if peak == 0.0:
+        return np.empty(0, dtype=np.float32)
+    threshold = peak * 10.0 ** (threshold_db / 10.0)
+    voiced = np.flatnonzero(energies >= threshold)
+    if len(voiced) == 0:
+        return np.empty(0, dtype=np.float32)
+    hop_len = max(1, round(sample_rate * 10.0 / 1000.0))
+    frame_len = frames.shape[1]
+    margin = round(sample_rate * margin_ms / 1000.0)
+    start = max(0, int(voiced[0]) * hop_len - margin)
+    end = min(len(samples), int(voiced[-1]) * hop_len + frame_len + margin)
+    return samples[start:end]

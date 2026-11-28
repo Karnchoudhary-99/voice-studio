@@ -87,6 +87,9 @@ def normalize_text(text: str) -> str:
     spelled = "".join(_DIGIT_WORDS.get(ch, ch) for ch in lowered)
     # Apostrophes vanish (don't -> dont); hyphens become word gaps.
     spelled = spelled.replace("'", "").replace("-", " ")
+    # Normalise whitespace first, so a tab/newline between words
+    # survives as a space instead of gluing the words together.
+    spelled = re.sub(r"\s+", " ", spelled)
     kept = re.sub(r"[^a-z .,?!]", "", spelled)
     normalised = re.sub(r"\s+", " ", kept).strip()
     if not re.search(r"[a-z]", normalised):

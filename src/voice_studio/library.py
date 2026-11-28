@@ -219,9 +219,7 @@ class VoiceLibrary:
         pairs: list[tuple[str, str, float]] = []
         for i, first in enumerate(voices):
             for second in voices[i + 1 :]:
-                similarity = cosine_similarity(
-                    first.profile.embedding, second.profile.embedding
-                )
+                similarity = cosine_similarity(first.profile.embedding, second.profile.embedding)
                 if similarity >= threshold:
                     pairs.append((first.name, second.name, similarity))
         pairs.sort(key=lambda item: item[2], reverse=True)
@@ -240,9 +238,7 @@ class VoiceLibrary:
             "mean_f0_min": min(pitches) if pitches else None,
             "mean_f0_max": max(pitches) if pitches else None,
             "mean_f0_avg": (sum(pitches) / len(pitches)) if pitches else None,
-            "total_reference_s": round(
-                sum(entry.profile.duration_s for entry in voices), 1
-            ),
+            "total_reference_s": round(sum(entry.profile.duration_s for entry in voices), 1),
             "tags": dict(sorted(tag_counts.items())),
         }
 
@@ -252,9 +248,11 @@ class VoiceLibrary:
         if data["count"] == 0:
             return "Library is empty."
         lines = [
-            f"{data['count']} voice(s), {data['total_reference_s']}s of reference audio, "
-            f"pitch {data['mean_f0_min']:.0f}–{data['mean_f0_max']:.0f} Hz "
-            f"(avg {data['mean_f0_avg']:.0f} Hz)."
+            (
+                f"{data['count']} voice(s), {data['total_reference_s']}s of reference audio, "
+                f"pitch {data['mean_f0_min']:.0f}–{data['mean_f0_max']:.0f} Hz "
+                f"(avg {data['mean_f0_avg']:.0f} Hz)."
+            )
         ]
         if data["tags"]:
             lines.append(

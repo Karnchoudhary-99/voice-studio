@@ -173,6 +173,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--dir", help="Directory for the backup (default: the library's parent)."
     )
 
+    lib_report = library_sub.add_parser(
+        "report", help="Print (or write) a Markdown report of the library."
+    )
+    lib_report.add_argument("--out", help="Write the report to this file instead of stdout.")
+
     lib_unpack = library_sub.add_parser("import-pack", help="Import every voice in a pack file.")
     lib_unpack.add_argument("path", help="Pack JSON to import.")
     lib_unpack.add_argument(
@@ -437,6 +442,15 @@ def _library_cmd(args: argparse.Namespace) -> int:
         path = library.backup(args.dir)
         print(f"Backed up {len(library)} voice(s) to {path}")
         return 0
+    if command == "report":
+        text = library.report()
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            print(f"Report written to {args.out}")
+        else:
+            print(text)
+        return 0
     if command == "import-pack":
         try:
             names = library.import_pack(args.path, overwrite=args.overwrite)
@@ -447,7 +461,8 @@ def _library_cmd(args: argparse.Namespace) -> int:
         return 0
     print(
         "Usage: voice-studio library {add|list|show|remove|rename|tag|untag|"
-        "duplicates|stats|search|similar|export|import|export-pack|import-pack}"
+        "duplicates|stats|search|similar|export|import|export-pack|import-pack|"
+        "import-dir|prune|backup|report}"
     )
     return 2
 

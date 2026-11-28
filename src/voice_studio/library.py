@@ -286,6 +286,81 @@ class VoiceLibrary:
         scored.sort(key=lambda item: item[1], reverse=True)
         return scored[: max(0, top_n)]
 
+    # --- batch operations ---------------------------------------------------
+
+    def import_dir(self, directory: str | Path, overwrite: bool = False) -> dict[str, list[str]]:
+        """Import every ``*.json`` profile/entry file in ``directory``.
+
+        Returns ``{"imported": [...names], "skipped": [...filenames]}``:
+        files that are not voice JSON are skipped, not fatal. A name
+        clash skips that single file without stopping the rest.
+        """
+        imported: list[str] = []
+        skipped: list[str] = []
+        for file in sorted(Path(directory).glob("*.json")):
+            try:
+                entry = self.import_voice(file, overwrite=overwrite)
+            except (OSError, ValueError, KeyError):
+                skipped.append(file.name)
+                continue
+            imported.append(entry.name)
+        return {"imported": imported, "skipped": skipped}
+
+    def prune_duplicates(self, threshold: float = 0.95, keep: str = "first") -> list[str]:
+        """Remove near-duplicate voices, keeping one of each pair.
+
+        ``keep="first"`` keeps the alphabetically-first name of each
+        duplicate pair; ``keep="newest"`` keeps the most recently
+        added. Returns the removed names.
+        """
+        if keep not in ("first", "newest"):
+            raise ValueError(f"keep must be 'first' or 'newest', got {keep!r}")
+        removed: list[str] = []
+        for first, second, _ in self.find_duplicates(threshold=threshold):
+            if first in removed or second in removed:
+                continue
+            if keep == "first":
+                victim = second
+            else:
+                first_entry = self.get(first)
+                second_entry = self.get(second)
+                victim = first if second_entry.added_at >= first_entry.added_at else second
+            self.remove(victim)
+            removed.append(victim)
+        return removed
+
+    # --- report ---------------------------------------------------------------
+
+    def report(self) -> str:
+        """A Markdown report of the whole library.
+
+        One table row per voice (name, pitch, reference length, tags,
+        added date), the summary statistics, and any near-duplicate
+        pairs worth a look.
+        """
+        lines = ["# Voice Library Report", ""]
+        lines.append(self.describe_stats())
+        lines.append("")
+        voices = self.list_voices()
+        if voices:
+            lines.append("| Voice | Pitch (Hz) | Reference (s) | Tags | Added |")
+            lines.append("| --- | ---: | ---: | --- | --- |")
+            for entry in voices:
+                tags = ", ".join(entry.tags) if entry.tags else "—"
+                lines.append(
+                    f"| {entry.name} | {entry.profile.mean_f0:.0f} | "
+                    f"{entry.profile.duration_s:.1f} | {tags} | {entry.added_at[:10]} |"
+                )
+            lines.append("")
+        duplicates = self.find_duplicates()
+        if duplicates:
+            lines.append("## Possible duplicates")
+            lines.append("")
+            for first, second, similarity in duplicates:
+                lines.append(f"- {first} ~ {second} (similarity {similarity:.3f})")
+            lines.append("")
+        return "\n".join(lines)
+
     # --- export / import ----------------------------------------------------
 
     def export(self, name: str, path: str | Path) -> Path:
@@ -321,6 +396,17 @@ class VoiceLibrary:
         with open(target, "w", encoding="utf-8") as handle:
             json.dump(pack, handle, indent=2)
         return target
+
+    def backup(self, directory: str | Path | None = None) -> Path:
+        """Write a timestamped pack into ``directory`` (default: the library's parent).
+
+        The file is named ``voice-library-YYYYMMDD-HHMMSS.json``, so
+        repeated backups never overwrite each other.
+        """
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        target_dir = Path(directory) if directory else self.path.parent
+        target_dir.mkdir(parents=True, exist_ok=True)
+        return self.export_pack(target_dir / f"voice-library-{stamp}.json")
 
     def import_pack(self, path: str | Path, overwrite: bool = False) -> list[str]:
         """Import every voice in a pack file; returns the imported names.

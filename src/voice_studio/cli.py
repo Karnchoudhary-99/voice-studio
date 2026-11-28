@@ -116,6 +116,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Minimum similarity to report (default 0.95).",
     )
 
+    lib_import_dir = library_sub.add_parser(
+        "import-dir", help="Import every voice JSON in a directory."
+    )
+    lib_import_dir.add_argument("directory", help="Directory of voice JSON files.")
+    lib_import_dir.add_argument(
+        "--overwrite", action="store_true", help="Replace voices with the same names."
+    )
+
+    lib_prune = library_sub.add_parser(
+        "prune", help="Remove near-duplicate voices, keeping one of each pair."
+    )
+    lib_prune.add_argument(
+        "--threshold",
+        type=float,
+        default=0.95,
+        help="Minimum similarity to prune (default 0.95).",
+    )
+    lib_prune.add_argument(
+        "--keep",
+        choices=["first", "newest"],
+        default="first",
+        help="Which voice of a pair to keep (default first).",
+    )
+
     library_sub.add_parser("stats", help="Show library summary statistics.")
 
     lib_search = library_sub.add_parser("search", help="Search voices by name or tag.")
@@ -141,6 +165,18 @@ def build_parser() -> argparse.ArgumentParser:
         "export-pack", help="Export the whole library as one pack file."
     )
     lib_pack.add_argument("--out", required=True, help="Path for the pack JSON.")
+
+    lib_backup = library_sub.add_parser(
+        "backup", help="Write a timestamped pack backup of the library."
+    )
+    lib_backup.add_argument(
+        "--dir", help="Directory for the backup (default: the library's parent)."
+    )
+
+    lib_report = library_sub.add_parser(
+        "report", help="Print (or write) a Markdown report of the library."
+    )
+    lib_report.add_argument("--out", help="Write the report to this file instead of stdout.")
 
     lib_unpack = library_sub.add_parser("import-pack", help="Import every voice in a pack file.")
     lib_unpack.add_argument("path", help="Pack JSON to import.")
@@ -341,6 +377,23 @@ def _library_cmd(args: argparse.Namespace) -> int:
         for first, second, similarity in pairs:
             print(f"{first} ~ {second}: similarity {similarity:.3f}")
         return 0
+    if command == "import-dir":
+        result = library.import_dir(args.directory, overwrite=args.overwrite)
+        print(f"Imported {len(result['imported'])} voice(s): {', '.join(result['imported'])}")
+        if result["skipped"]:
+            print(f"Skipped {len(result['skipped'])} file(s): {', '.join(result['skipped'])}")
+        return 0
+    if command == "prune":
+        try:
+            removed = library.prune_duplicates(threshold=args.threshold, keep=args.keep)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if not removed:
+            print(f"No near-duplicate voices above similarity {args.threshold:.2f}.")
+            return 0
+        print(f"Removed {len(removed)} duplicate voice(s): {', '.join(removed)}")
+        return 0
     if command == "stats":
         print(library.describe_stats())
         return 0
@@ -385,6 +438,19 @@ def _library_cmd(args: argparse.Namespace) -> int:
         library.export_pack(args.out)
         print(f"Exported {len(library)} voice(s) to {args.out}")
         return 0
+    if command == "backup":
+        path = library.backup(args.dir)
+        print(f"Backed up {len(library)} voice(s) to {path}")
+        return 0
+    if command == "report":
+        text = library.report()
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            print(f"Report written to {args.out}")
+        else:
+            print(text)
+        return 0
     if command == "import-pack":
         try:
             names = library.import_pack(args.path, overwrite=args.overwrite)
@@ -395,7 +461,8 @@ def _library_cmd(args: argparse.Namespace) -> int:
         return 0
     print(
         "Usage: voice-studio library {add|list|show|remove|rename|tag|untag|"
-        "duplicates|stats|search|similar|export|import|export-pack|import-pack}"
+        "duplicates|stats|search|similar|export|import|export-pack|import-pack|"
+        "import-dir|prune|backup|report}"
     )
     return 2
 

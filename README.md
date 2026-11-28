@@ -180,6 +180,29 @@ voice-studio clone --voice Alicia base.wav --out cloned.wav
 voice-studio speak --voice Alicia "Hello world" --out spoken.wav
 ```
 
+### Batch operations and backups
+
+```bash
+# Import every voice JSON in a directory (bad files are skipped).
+voice-studio library import-dir ./incoming-profiles
+
+# Drop near-duplicates, keeping the first (or newest) of each pair.
+voice-studio library prune --threshold 0.95 --keep newest
+
+# A Markdown report of the whole library, on screen or to a file.
+voice-studio library report
+voice-studio library report --out library-report.md
+
+# A timestamped pack backup (voice-library-YYYYMMDD-HHMMSS.json).
+voice-studio library backup --dir ./backups
+```
+
+Run the batch demo:
+
+```bash
+python examples/library_batch_demo.py
+```
+
 ## Honest limitations
 
 - This is a studio prototype, not a production TTS engine: the

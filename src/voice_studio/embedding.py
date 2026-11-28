@@ -104,3 +104,22 @@ def embed_features(
 def cosine_similarity(a: SpeakerEmbedding, b: SpeakerEmbedding) -> float:
     """Cosine similarity in [-1, 1]; 1.0 means identical voices."""
     return float(np.dot(a.vector, b.vector))
+
+
+def embed_samples(samples: np.ndarray, sample_rate: int = 16000) -> SpeakerEmbedding:
+    """Embed raw audio directly, without writing it to a file first.
+
+    Used to score cloned audio against a reference profile: the
+    clone pipeline works on in-memory samples, and this keeps the
+    similarity check on the same code path as file analysis.
+    """
+    from voice_studio.audio import frame_signal
+    from voice_studio.features import mfcc, pitch_track, spectral_centroid
+
+    frames = frame_signal(samples, sample_rate)
+    if len(frames) == 0:
+        raise ValueError("cannot embed audio with no frames")
+    coeffs = mfcc(frames, sample_rate)
+    f0s = pitch_track(frames, sample_rate)
+    centroids = spectral_centroid(frames, sample_rate)
+    return embed_features(coeffs, f0s, centroids)

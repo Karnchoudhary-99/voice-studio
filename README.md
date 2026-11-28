@@ -9,7 +9,7 @@ reference recording, then speak any text in that voice.
 
 - [x] Project scaffold (README roadmap, license, gitignore, CI)
 - [x] Reference voice analysis (speaker embedding from a short clip)
-- [ ] Few-shot voice cloning (adapt a base TTS voice to the reference)
+- [x] Few-shot voice cloning (adapt a base TTS voice to the reference)
 - [ ] Text-to-speech synthesis (speak arbitrary text in the cloned voice)
 - [ ] Voice library (save, list, and manage cloned voices)
 - [ ] Quality evaluation (similarity scoring vs the reference)
@@ -59,6 +59,41 @@ cosine toward 1.
 # Generate the demo samples (synthetic voices, gitignored WAVs):
 python examples/make_samples.py
 ```
+
+## Voice cloning
+
+```bash
+# Clone a base recording toward a saved speaker profile.
+voice-studio clone bob.json base.wav --out cloned.wav
+
+# Run the full demo on the synthetic speakers:
+python examples/clone_demo.py
+```
+
+Cloning reshapes a base recording toward the reference voice in two
+steps: a phase-vocoder pitch shift moves the pitch to the model's
+mean F0 (clamped to a 0.5–2.0 ratio), then a spectral tilt moves the
+brightness toward the model's spectral centroid. A `VoiceModel` is
+the clonable form of a profile — target pitch, brightness and timbre
+stats decoded from the embedding — and it round-trips through JSON
+without the audio. There is also a synthesis-side path
+(`clone_utterance`): adapt a synthetic speaker's pitch and formants
+to the model, which is what text-to-speech will drive.
+
+Measured on the synthetic speakers (clone A toward B, target 190 Hz):
+
+| Path | Pitch | Similarity to B |
+| --- | --- | --- |
+| Base utterance (A) | 111 Hz | 0.679 |
+| Waveform clone (`clone_voice`) | 189 Hz | 0.888 |
+| Synthesis clone (`clone_utterance`) | 177 Hz | 0.950 |
+
+Two things the build caught, worth knowing if you extend it: the
+time-stretch frame count and the stretch factor were both inverted
+in the first version (pitch moved by 1/ratio), and the 25 ms pitch
+tracker cannot read F0 below ~100 Hz — the Hann window kills the
+autocorrelation at a two-period lag — so clone measurements use
+50 ms frames for pitch.
 
 ## Honest limitations
 

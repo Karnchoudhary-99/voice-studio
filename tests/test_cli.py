@@ -74,3 +74,38 @@ def test_cli_compare_missing_file_returns_error(tmp_path, capsys):
     a1 = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
     assert main(["compare", a1, "/nonexistent/nope.wav"]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+def test_cli_clone_writes_cloned_audio(tmp_path, capsys):
+    base = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    capsys.readouterr()
+    out_path = tmp_path / "cloned.wav"
+    assert main(["clone", str(profile_path), base, "--out", str(out_path)]) == 0
+    out = capsys.readouterr().out
+    assert "Pitch: 111 Hz -> 190 Hz" in out
+    assert "Similarity to reference voice:" in out
+    assert "Cloned audio written to" in out
+    assert out_path.exists()
+    assert out_path.stat().st_size > 1000
+
+
+def test_cli_clone_missing_profile_returns_error(tmp_path, capsys):
+    base = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    assert main(["clone", "/nonexistent/nope.json", base, "--out", str(tmp_path / "x.wav")]) == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_cli_clone_missing_audio_returns_error(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    assert (
+        main(
+            ["clone", str(profile_path), "/nonexistent/nope.wav", "--out", str(tmp_path / "x.wav")]
+        )
+        == 2
+    )
+    assert "error:" in capsys.readouterr().err

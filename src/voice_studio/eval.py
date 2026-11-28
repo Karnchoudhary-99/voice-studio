@@ -242,9 +242,16 @@ def evaluate_audio(
         + BRIGHTNESS_WEIGHT * brightness_score(brightness_error)
         + ARTIFACT_WEIGHT * artifacts.score()
     )
+    # The pitch bar adapts to the speaker's own variation: a raw
+    # recording of the same voice can sit 2+ semitones from the
+    # profile mean (the synthetic speakers wander ±2.5 st between
+    # utterances), so the limit is the larger of the fixed bar and
+    # 2.5x the model's pitch spread in semitones.
+    f0_std_semitones = 12.0 * math.log2((model.mean_f0 + model.f0_std) / model.mean_f0)
+    pitch_limit = max(max_pitch_error_semitones, 2.5 * f0_std_semitones)
     passed = bool(
         similarity >= min_similarity
-        and abs(pitch_error) <= max_pitch_error_semitones
+        and abs(pitch_error) <= pitch_limit
         and artifacts.clipping_fraction <= max_clipping_fraction
     )
     return VoiceEvaluation(
@@ -276,7 +283,7 @@ class EvalCase:
     """One gold-set case: what to build and what to score it against."""
 
     name: str
-    kind: str  # "clone" | "speak"
+    kind: str  # "clone" | "speak" | "file"
     source_name: str
     target_name: str
     text: str = ""

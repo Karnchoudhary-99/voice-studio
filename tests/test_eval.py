@@ -194,6 +194,19 @@ def test_evaluate_rejects_empty() -> None:
         evaluate_audio(np.array([], dtype=np.float32), TARGET_SAMPLE_RATE, model)
 
 
+def test_evaluate_raw_utterance_pitch_bar_adapts() -> None:
+    """A raw same-speaker utterance 2.3 st from the profile mean
+    still passes: the pitch bar adapts to the speaker's own spread
+    instead of failing a legitimate recording."""
+    model = _model_for(SPEAKER_B, "speaker-b", seed=1)
+    samples = synthesize_utterance(
+        SPEAKER_B, duration_s=3.0, seed=2, sample_rate=TARGET_SAMPLE_RATE
+    )
+    evaluation = evaluate_audio(samples, TARGET_SAMPLE_RATE, model)
+    assert abs(evaluation.pitch_error_semitones) > 2.0
+    assert evaluation.passed
+
+
 def test_evaluate_file_round_trip(tmp_path) -> None:
     samples = synthesize_utterance(
         SPEAKER_B, duration_s=3.0, seed=5, sample_rate=TARGET_SAMPLE_RATE

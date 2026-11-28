@@ -206,7 +206,63 @@ class VoiceLibrary:
     def __contains__(self, name: str) -> bool:
         return name.lower() in self._load_all()
 
-    # --- search and similarity --------------------------------------------
+    # --- duplicates and statistics ------------------------------------------
+
+    def find_duplicates(self, threshold: float = 0.95) -> list[tuple[str, str, float]]:
+        """Pairs of voices whose embeddings are suspiciously alike.
+
+        Returns ``(name_a, name_b, similarity)`` triples, highest
+        similarity first. A similarity above the threshold usually
+        means the same speaker was added twice under different names.
+        """
+        voices = self.list_voices()
+        pairs: list[tuple[str, str, float]] = []
+        for i, first in enumerate(voices):
+            for second in voices[i + 1 :]:
+                similarity = cosine_similarity(
+                    first.profile.embedding, second.profile.embedding
+                )
+                if similarity >= threshold:
+                    pairs.append((first.name, second.name, similarity))
+        pairs.sort(key=lambda item: item[2], reverse=True)
+        return pairs
+
+    def stats(self) -> dict:
+        """Summary numbers for the library: counts, pitch, tags."""
+        voices = self.list_voices()
+        tag_counts: dict[str, int] = {}
+        for entry in voices:
+            for tag in entry.tags:
+                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+        pitches = [entry.profile.mean_f0 for entry in voices]
+        return {
+            "count": len(voices),
+            "mean_f0_min": min(pitches) if pitches else None,
+            "mean_f0_max": max(pitches) if pitches else None,
+            "mean_f0_avg": (sum(pitches) / len(pitches)) if pitches else None,
+            "total_reference_s": round(
+                sum(entry.profile.duration_s for entry in voices), 1
+            ),
+            "tags": dict(sorted(tag_counts.items())),
+        }
+
+    def describe_stats(self) -> str:
+        """One-paragraph human-readable summary of :meth:`stats`."""
+        data = self.stats()
+        if data["count"] == 0:
+            return "Library is empty."
+        lines = [
+            f"{data['count']} voice(s), {data['total_reference_s']}s of reference audio, "
+            f"pitch {data['mean_f0_min']:.0f}–{data['mean_f0_max']:.0f} Hz "
+            f"(avg {data['mean_f0_avg']:.0f} Hz)."
+        ]
+        if data["tags"]:
+            lines.append(
+                "Tags: "
+                + ", ".join(f"{tag} ({count})" for tag, count in data["tags"].items())
+                + "."
+            )
+        return " ".join(lines)
 
     def search(self, query: str) -> list[LibraryEntry]:
         """Voices whose name or any tag contains ``query`` (case-insensitive)."""

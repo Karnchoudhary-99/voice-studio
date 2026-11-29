@@ -12,6 +12,7 @@ A job file is JSON::
         {"type": "clone", "wav": "base.wav", "out": "cloned.wav"},
         {"type": "analyze", "wav": ["ref.wav"], "name": "Carol", "out": "carol.json"},
         {"type": "evaluate", "wav": "clip.wav", "out": "eval.md"}
+        {"type": "verify", "wav": "clip.wav", "out": "verify.md"}
       ]
     }
 
@@ -22,6 +23,9 @@ Task types:
 - ``analyze`` — analyse one or more reference clips into a profile; writes JSON.
 - ``evaluate`` — score a WAV against a voice; writes a Markdown report
   only when ``out`` is given, the verdict is always recorded.
+- ``verify`` — accept or reject a WAV against a claimed voice; a
+  rejected clip fails the task (like a failed evaluation), and
+  ``out`` writes a one-line Markdown verdict when given.
 
 Voices come from the library by name (``"voice"``) or from a profile
 file (``"profile"``); a file-level ``"defaults"`` object supplies a
@@ -45,10 +49,11 @@ from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_file
 from voice_studio.library import VoiceLibrary
 from voice_studio.tts import speak
+from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_file
 
 JOB_FORMAT_VERSION = 1
 
-TASK_TYPES = ("speak", "clone", "analyze", "evaluate")
+TASK_TYPES = ("speak", "clone", "analyze", "evaluate", "verify")
 
 # Required fields per task type, beyond "type" itself.
 _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -56,6 +61,7 @@ _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "clone": ("wav",),
     "analyze": ("wav",),
     "evaluate": ("wav",),
+    "verify": ("wav",),
 }
 
 
@@ -374,11 +380,46 @@ def _run_clone(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
     )
 
 
+def _run_verify(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    profile = _resolve_profile(task, job, library)
+    threshold = task.get("threshold")
+    if threshold is not None and not isinstance(threshold, (int, float)):
+        raise ValueError("verify task 'threshold' must be a number")
+    result = verify_file(
+        job.input_path(task.get("wav")),
+        profile,
+        threshold=float(threshold) if threshold is not None else DEFAULT_VERIFY_THRESHOLD,
+    )
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(f"# Verification\n\n{result.describe()}\n")
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok" if result.accepted else "failed",
+        summary=(
+            f"verified {task.get('wav')!r} against {profile.name!r}: "
+            f"{result.describe()} — {'accepted' if result.accepted else 'rejected'}"
+        ),
+        out=out_path,
+        measurements={
+            "similarity": round(result.similarity, 3),
+            "threshold": round(result.threshold, 3),
+            "accepted": result.accepted,
+        },
+        error="" if result.accepted else f"verification rejected: {result.describe()}",
+    )
+
+
 _RUNNERS = {
     "speak": _run_speak,
     "clone": _run_clone,
     "analyze": _run_analyze,
     "evaluate": _run_evaluate,
+    "verify": _run_verify,
 }
 
 

@@ -386,3 +386,64 @@ def test_cli_identify_empty_library_errors(tmp_path, capsys):
     assert main(["--library", str(tmp_path / "empty-lib"), "identify", clip]) == 2
     err = capsys.readouterr().err
     assert "library is empty" in err
+
+
+def test_cli_quality_text_output(tmp_path, capsys):
+    path = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    assert main(["quality", path]) == 0
+    out = capsys.readouterr().out
+    assert "Reference quality: excellent" in out
+    assert "SNR" in out
+    assert "3.0s of speech" in out
+
+
+def test_cli_quality_json_output(tmp_path, capsys):
+    path = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    assert main(["quality", path, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["verdict"] == "excellent"
+    assert data["issues"] == []
+
+
+def test_cli_quality_flags_noisy_clip(tmp_path, capsys):
+    rng = np.random.default_rng(0)
+    clean = synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=1, sample_rate=SR)
+    noisy = clean + rng.normal(0, 0.12, len(clean)).astype(np.float32)
+    path = tmp_path / "noisy.wav"
+    write_wav(str(path), noisy, SR)
+    assert main(["quality", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "Reference quality: usable" in out
+    assert "Issue: " in out
+    assert "Tip: " in out
+
+
+def test_cli_quality_missing_file_returns_error(capsys):
+    assert main(["quality", "/nonexistent/nope.wav"]) == 2
+
+
+def test_cli_analyze_prints_quality_and_tips(tmp_path, capsys):
+    path = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    assert main(["analyze", path, "--name", "alice"]) == 0
+    out = capsys.readouterr().out
+    assert "Reference quality: excellent" in out
+
+
+def test_cli_analyze_warns_on_poor_reference(tmp_path, capsys):
+    rng = np.random.default_rng(0)
+    clean = synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=1, sample_rate=SR)
+    noisy = clean + rng.normal(0, 0.12, len(clean)).astype(np.float32)
+    path = tmp_path / "noisy.wav"
+    write_wav(str(path), noisy, SR)
+    assert main(["analyze", str(path), "--name", "alice"]) == 0
+    out = capsys.readouterr().out
+    assert "Reference quality: usable" in out
+    assert "Tip: " in out
+
+
+def test_cli_analyze_json_includes_quality(tmp_path, capsys):
+    path = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    assert main(["analyze", path, "--name", "alice", "--json"]) == 0
+    out = capsys.readouterr().out
+    printed = json.loads(out[out.index("{") :])
+    assert printed["quality"]["verdict"] == "excellent"

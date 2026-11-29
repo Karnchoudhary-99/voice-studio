@@ -15,6 +15,8 @@ from voice_studio.verify import (
     false_accept_rate,
     false_reject_rate,
     format_verification_report,
+    identify_file,
+    identify_samples,
     verify_file,
     verify_samples,
 )
@@ -158,3 +160,74 @@ def test_verification_report_formats() -> None:
     assert "impostor" in text
     assert "Recommended threshold" in text
     assert report.headline() in text
+
+
+# --- Speaker identification ----------------------------------------------
+
+
+def test_identify_ranks_genuine_first() -> None:
+    alice = _profile_for(SPEAKER_A, "alice")
+    bob = _profile_for(SPEAKER_B, "bob")
+    result = identify_samples(_samples_for(SPEAKER_A, seed=9), TARGET_SAMPLE_RATE, [alice, bob])
+    assert result.best[0] == "alice"
+    assert result.best[1] > 0.9
+    assert result.ranked[1][0] == "bob"
+    assert result.ranked[1][1] < 0.8
+    assert result.identified
+
+
+def test_identify_other_speaker() -> None:
+    alice = _profile_for(SPEAKER_A, "alice")
+    bob = _profile_for(SPEAKER_B, "bob")
+    result = identify_samples(_samples_for(SPEAKER_B, seed=9), TARGET_SAMPLE_RATE, [alice, bob])
+    assert result.best[0] == "bob"
+    assert result.identified
+
+
+def test_identify_top_n_limits_ranking() -> None:
+    alice = _profile_for(SPEAKER_A, "alice")
+    bob = _profile_for(SPEAKER_B, "bob")
+    result = identify_samples(
+        _samples_for(SPEAKER_A, seed=9), TARGET_SAMPLE_RATE, [alice, bob], top_n=1
+    )
+    assert len(result.ranked) == 1
+    assert result.best[0] == "alice"
+
+
+def test_identify_unknown_when_nothing_clears_threshold() -> None:
+    alice = _profile_for(SPEAKER_A, "alice")
+    bob = _profile_for(SPEAKER_B, "bob")
+    result = identify_samples(
+        _samples_for(SPEAKER_A, seed=9), TARGET_SAMPLE_RATE, [alice, bob], threshold=0.999
+    )
+    assert not result.identified
+    assert "unknown speaker" in result.describe()
+
+
+def test_identify_empty_library() -> None:
+    result = identify_samples(_samples_for(SPEAKER_A, seed=9), TARGET_SAMPLE_RATE, [])
+    assert result.best is None
+    assert not result.identified
+    assert "No known voices" in result.describe()
+
+
+def test_identify_file_matches_samples(tmp_path) -> None:
+    alice = _profile_for(SPEAKER_A, "alice")
+    bob = _profile_for(SPEAKER_B, "bob")
+    path = tmp_path / "clip.wav"
+    write_wav(str(path), _samples_for(SPEAKER_B, seed=5), TARGET_SAMPLE_RATE)
+    result = identify_file(str(path), [alice, bob])
+    assert result.best[0] == "bob"
+    assert result.identified
+
+
+def test_identify_rejects_bad_inputs() -> None:
+    alice = _profile_for(SPEAKER_A, "alice")
+    with pytest.raises(ValueError):
+        identify_samples(
+            _samples_for(SPEAKER_A, seed=1), TARGET_SAMPLE_RATE, [alice], threshold=1.5
+        )
+    with pytest.raises(ValueError):
+        identify_samples(_samples_for(SPEAKER_A, seed=1), TARGET_SAMPLE_RATE, [alice], top_n=0)
+    with pytest.raises(ValueError):
+        identify_samples(np.array([]), TARGET_SAMPLE_RATE, [alice])

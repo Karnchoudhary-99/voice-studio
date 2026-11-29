@@ -344,3 +344,45 @@ def test_cli_morph_speak_needs_out(tmp_path, capsys):
     profile_a = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
     profile_b = _profile_json(tmp_path, SPEAKER_B, 1, "bob")
     assert main(["morph", profile_a, profile_b, "--speak", "Hello."]) == 2
+
+
+def _library_with_voices(tmp_path, specs):
+    lib = str(tmp_path / "lib")
+    for spec, seed, name in specs:
+        profile = _profile_json(tmp_path, spec, seed, name)
+        assert main(["--library", lib, "library", "add", profile]) == 0
+    return lib
+
+
+def test_cli_identify_names_speaker(tmp_path, capsys):
+    lib = _library_with_voices(tmp_path, [(SPEAKER_A, 1, "alice"), (SPEAKER_B, 1, "bob")])
+    clip = _sample_wav(tmp_path, SPEAKER_A, 2, "a2.wav")
+    assert main(["--library", lib, "identify", clip]) == 0
+    out = capsys.readouterr().out
+    assert "Identified as 'alice'" in out
+    assert "alice: 0.9" in out
+
+
+def test_cli_identify_top_limits_ranking(tmp_path, capsys):
+    lib = _library_with_voices(tmp_path, [(SPEAKER_A, 1, "alice"), (SPEAKER_B, 1, "bob")])
+    capsys.readouterr()  # drain the library setup output
+    clip = _sample_wav(tmp_path, SPEAKER_B, 2, "b2.wav")
+    assert main(["--library", lib, "identify", clip, "--top", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "Identified as 'bob'" in out
+    assert "alice" not in out
+
+
+def test_cli_identify_unknown_below_threshold(tmp_path, capsys):
+    lib = _library_with_voices(tmp_path, [(SPEAKER_A, 1, "alice"), (SPEAKER_B, 1, "bob")])
+    clip = _sample_wav(tmp_path, SPEAKER_A, 2, "a2.wav")
+    assert main(["--library", lib, "identify", clip, "--threshold", "0.999"]) == 1
+    out = capsys.readouterr().out
+    assert "unknown speaker" in out
+
+
+def test_cli_identify_empty_library_errors(tmp_path, capsys):
+    clip = _sample_wav(tmp_path, SPEAKER_A, 2, "a2.wav")
+    assert main(["--library", str(tmp_path / "empty-lib"), "identify", clip]) == 2
+    err = capsys.readouterr().err
+    assert "library is empty" in err

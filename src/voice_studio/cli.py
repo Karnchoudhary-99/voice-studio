@@ -14,6 +14,13 @@ from voice_studio.analyze import (
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.batch import (
+    format_report,
+    load_job_file,
+    run_batch,
+    write_report,
+    write_result_json,
+)
 from voice_studio.eval import (
     CaseEvaluation,
     EvalCase,
@@ -129,6 +136,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve_cmd.add_argument("--host", default=DEFAULT_HOST, help="Bind host (default 127.0.0.1).")
     serve_cmd.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port (default 8000).")
+
+    batch_cmd = subparsers.add_parser(
+        "batch", help="Run a JSON job file of speak/clone/analyze/evaluate tasks."
+    )
+    batch_cmd.add_argument("jobs", help="Path to the batch job JSON file.")
+    batch_cmd.add_argument(
+        "--out-dir",
+        help="Directory for task outputs (overrides the job file's out_dir).",
+    )
+    batch_cmd.add_argument(
+        "--stop-on-error",
+        action="store_true",
+        help="Stop at the first failed task (later tasks are skipped).",
+    )
+    batch_cmd.add_argument("--report", help="Write a Markdown report of the run to this path.")
+    batch_cmd.add_argument(
+        "--result-json", help="Write the machine-readable result JSON to this path."
+    )
 
     library = subparsers.add_parser(
         "library", help="Manage the voice library (save, list, and share voices)."
@@ -397,6 +422,32 @@ def _eval(args: argparse.Namespace) -> int:
     return 0 if report.pass_rate == 1.0 else 1
 
 
+def _batch(args: argparse.Namespace) -> int:
+    try:
+        job = load_job_file(args.jobs)
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"error: cannot load job file {args.jobs!r}: {exc}", file=sys.stderr)
+        return 2
+    if args.out_dir:
+        job.out_dir = args.out_dir
+
+    def _progress(result) -> None:
+        status = "ok" if result.ok else result.status
+        print(f"[{result.index}] {result.kind}: {status} — {result.summary or result.error}")
+
+    result = run_batch(
+        job, _library(args), stop_on_error=args.stop_on_error, progress=_progress
+    )
+    print(result.headline())
+    if args.report:
+        write_report(result, args.report)
+        print(f"Report written to {args.report}")
+    if args.result_json:
+        write_result_json(result, args.result_json)
+        print(f"Result JSON written to {args.result_json}")
+    return 0 if result.passed else 1
+
+
 def _serve(args: argparse.Namespace) -> int:
     serve(host=args.host, port=args.port, library=_library(args))
     return 0
@@ -588,6 +639,8 @@ def main(argv=None) -> int:
         return _eval(args)
     if args.command == "serve":
         return _serve(args)
+    if args.command == "batch":
+        return _batch(args)
     if args.command == "library":
         return _library_cmd(args)
     if args.list_voices:

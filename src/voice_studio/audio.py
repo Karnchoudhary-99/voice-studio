@@ -8,6 +8,7 @@ most likely to arrive in.
 
 from __future__ import annotations
 
+import io
 import wave
 
 import numpy as np
@@ -19,32 +20,38 @@ class AudioError(ValueError):
     """Raised when an audio file cannot be read or used."""
 
 
+def _encode_pcm16(samples: np.ndarray) -> bytes:
+    """Float samples in [-1, 1] as 16-bit PCM mono bytes."""
+    clipped = np.clip(samples, -1.0, 1.0)
+    return (clipped * 32767.0).astype("<i2").tobytes()
+
+
 def write_wav(path: str, samples: np.ndarray, sample_rate: int) -> None:
     """Write float samples in [-1, 1] as 16-bit PCM mono WAV."""
-    clipped = np.clip(samples, -1.0, 1.0)
-    data = (clipped * 32767.0).astype("<i2").tobytes()
     with wave.open(path, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(sample_rate)
-        wav.writeframes(data)
+        wav.writeframes(_encode_pcm16(samples))
 
 
-def load_wav(path: str) -> tuple[np.ndarray, int]:
-    """Load a PCM WAV file as float32 samples in [-1, 1].
+def write_wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
+    """Encode float samples in [-1, 1] as a 16-bit PCM mono WAV in memory."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(_encode_pcm16(samples))
+    return buffer.getvalue()
 
-    Multi-channel audio is downmixed to mono by averaging channels.
-    Returns ``(samples, sample_rate)``.
-    """
-    try:
-        with wave.open(path, "rb") as wav:
-            n_channels = wav.getnchannels()
-            sample_width = wav.getsampwidth()
-            sample_rate = wav.getframerate()
-            n_frames = wav.getnframes()
-            raw = wav.readframes(n_frames)
-    except (wave.Error, OSError, EOFError) as exc:
-        raise AudioError(f"cannot read WAV file {path!r}: {exc}") from exc
+
+def _decode_wav(wav: wave.Wave_read) -> tuple[np.ndarray, int]:
+    """Decode an open WAV reader as float32 samples in [-1, 1]."""
+    n_channels = wav.getnchannels()
+    sample_width = wav.getsampwidth()
+    sample_rate = wav.getframerate()
+    raw = wav.readframes(wav.getnframes())
 
     if sample_width == 1:
         # 8-bit PCM is unsigned, centred on 128.
@@ -67,11 +74,38 @@ def load_wav(path: str) -> tuple[np.ndarray, int]:
         data = np.frombuffer(raw, dtype="<i4").astype(np.float32)
         samples = data / 2147483648.0
     else:
-        raise AudioError(f"unsupported sample width {sample_width} bytes in {path!r}")
+        raise AudioError(f"unsupported sample width {sample_width} bytes")
 
     if n_channels > 1:
         samples = samples.reshape(-1, n_channels).mean(axis=1)
     return np.ascontiguousarray(samples, dtype=np.float32), sample_rate
+
+
+def load_wav(path: str) -> tuple[np.ndarray, int]:
+    """Load a PCM WAV file as float32 samples in [-1, 1].
+
+    Multi-channel audio is downmixed to mono by averaging channels.
+    Returns ``(samples, sample_rate)``.
+    """
+    try:
+        with wave.open(path, "rb") as wav:
+            return _decode_wav(wav)
+    except (wave.Error, OSError, EOFError) as exc:
+        raise AudioError(f"cannot read WAV file {path!r}: {exc}") from exc
+
+
+def load_wav_bytes(data: bytes) -> tuple[np.ndarray, int]:
+    """Load WAV bytes (as ``write_wav_bytes`` produces) as float samples.
+
+    Raises ``AudioError`` for anything that is not a readable PCM WAV.
+    """
+    try:
+        with wave.open(io.BytesIO(data), "rb") as wav:
+            return _decode_wav(wav)
+    except (wave.Error, EOFError) as exc:
+        raise AudioError(f"cannot read WAV data: {exc}") from exc
+    except AudioError:
+        raise
 
 
 def resample(samples: np.ndarray, sample_rate: int, target_rate: int) -> np.ndarray:

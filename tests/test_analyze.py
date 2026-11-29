@@ -5,7 +5,12 @@ import json
 import numpy as np
 import pytest
 
-from voice_studio.analyze import analyze_reference, analyze_references, describe
+from voice_studio.analyze import (
+    analyze_reference,
+    analyze_references,
+    analyze_samples,
+    describe,
+)
 from voice_studio.audio import write_wav
 from voice_studio.embedding import cosine_similarity
 from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
@@ -182,3 +187,23 @@ def test_analyze_references_rejects_short_clip(tmp_path):
 def test_analyze_references_rejects_empty_list():
     with pytest.raises(ValueError, match="at least one"):
         analyze_references([])
+
+
+def test_analyze_samples_matches_file_analysis(tmp_path):
+    path = _sample_wav(tmp_path, SPEAKER_A, seed=1, name="a1.wav")
+    from voice_studio.audio import load_wav
+
+    samples, sample_rate = load_wav(path)
+    by_file = analyze_reference(path, name="alice").profile
+    by_samples = analyze_samples(samples, sample_rate, name="alice").profile
+    assert cosine_similarity(by_file.embedding, by_samples.embedding) == pytest.approx(
+        1.0, abs=1e-6
+    )
+    assert by_samples.mean_f0 == pytest.approx(by_file.mean_f0)
+    assert by_samples.source_path == "in-memory"
+
+
+def test_analyze_samples_rejects_silence():
+    samples = np.zeros(SR * 3, dtype=np.float32)
+    with pytest.raises(ValueError, match="usable speech"):
+        analyze_samples(samples, SR)

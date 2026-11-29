@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 
+import numpy as np
+
 from voice_studio.audio import (
     TARGET_SAMPLE_RATE,
     condition_reference,
@@ -115,6 +117,66 @@ def _load_conditioned(path: str, target_sample_rate: int, denoise: bool):
     return trimmed, len(trimmed) / target_sample_rate
 
 
+def _make_profile(
+    embedding: SpeakerEmbedding,
+    name: str,
+    source_path: str,
+    duration_s: float,
+    target_sample_rate: int,
+    n_references: int = 1,
+) -> SpeakerProfile:
+    """Build a profile from an embedding and its measurements."""
+    return SpeakerProfile(
+        name=name,
+        source_path=source_path,
+        sample_rate=target_sample_rate,
+        duration_s=duration_s,
+        voiced_fraction=embedding.voiced_fraction,
+        mean_f0=embedding.mean_f0,
+        f0_std=embedding.f0_std,
+        embedding=embedding,
+        n_references=n_references,
+    )
+
+
+def analyze_samples(
+    samples: np.ndarray,
+    sample_rate: int,
+    name: str | None = None,
+    target_sample_rate: int = TARGET_SAMPLE_RATE,
+    denoise: bool = False,
+    source_path: str = "in-memory",
+) -> AnalysisResult:
+    """Analyse raw samples into a speaker profile (no file involved).
+
+    Same pipeline as :func:`analyze_reference` — resample, condition,
+    trim silence, embed — for callers that already hold audio in
+    memory (the HTTP API, tests). Raises ``ValueError`` when the clip
+    is too short or contains no usable speech.
+    """
+    if sample_rate != target_sample_rate:
+        samples = resample(samples, sample_rate, target_sample_rate)
+    if denoise:
+        trimmed = condition_reference(samples, target_sample_rate, denoise=True)
+    else:
+        trimmed = trim_silence(peak_normalize(samples), target_sample_rate)
+    duration_s = len(trimmed) / target_sample_rate
+    if duration_s < MIN_REFERENCE_SECONDS:
+        raise ValueError(
+            f"reference clip {source_path!r} has less than {MIN_REFERENCE_SECONDS:.0f}s "
+            "of usable speech after silence trimming"
+        )
+    embedding, n_frames = _embed_trimmed(trimmed, target_sample_rate)
+    profile = _make_profile(
+        embedding,
+        name or source_path.rsplit("/", 1)[-1],
+        source_path,
+        duration_s,
+        target_sample_rate,
+    )
+    return AnalysisResult(profile=profile, n_frames=n_frames)
+
+
 def analyze_reference(
     path: str,
     name: str | None = None,
@@ -129,24 +191,15 @@ def analyze_reference(
     the clip first — useful for phone recordings; off by default so
     clean studio clips are analysed untouched.
     """
-    trimmed, duration_s = _load_conditioned(path, target_sample_rate, denoise)
-    if duration_s < MIN_REFERENCE_SECONDS:
-        raise ValueError(
-            f"reference clip {path!r} has less than {MIN_REFERENCE_SECONDS:.0f}s "
-            "of usable speech after silence trimming"
-        )
-    embedding, n_frames = _embed_trimmed(trimmed, target_sample_rate)
-    profile = SpeakerProfile(
-        name=name or path.rsplit("/", 1)[-1],
+    samples, sample_rate = load_wav(path)
+    return analyze_samples(
+        samples,
+        sample_rate,
+        name=name,
+        target_sample_rate=target_sample_rate,
+        denoise=denoise,
         source_path=path,
-        sample_rate=target_sample_rate,
-        duration_s=duration_s,
-        voiced_fraction=embedding.voiced_fraction,
-        mean_f0=embedding.mean_f0,
-        f0_std=embedding.f0_std,
-        embedding=embedding,
     )
-    return AnalysisResult(profile=profile, n_frames=n_frames)
 
 
 def analyze_references(

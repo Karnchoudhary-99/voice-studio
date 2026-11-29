@@ -7,6 +7,7 @@ from voice_studio.audio import frame_signal
 from voice_studio.embedding import (
     EMBEDDING_DIM,
     SpeakerEmbedding,
+    average_embeddings,
     cosine_similarity,
     embed_features,
 )
@@ -75,3 +76,30 @@ def test_embedding_rejects_zero_vector():
         SpeakerEmbedding(
             vector=np.zeros(EMBEDDING_DIM), mean_f0=120.0, f0_std=5.0, voiced_fraction=0.8
         )
+
+
+def test_average_embeddings_of_identical_is_itself():
+    embedding = embed_features(*_features_for(SPEAKER_A, seed=1))
+    averaged = average_embeddings([embedding, embedding])
+    assert cosine_similarity(averaged, embedding) == pytest.approx(1.0)
+    assert averaged.mean_f0 == pytest.approx(embedding.mean_f0)
+
+
+def test_average_embeddings_weights_pull_toward_heavier():
+    emb_a = embed_features(*_features_for(SPEAKER_A, seed=1))
+    emb_b = embed_features(*_features_for(SPEAKER_B, seed=1))
+    heavy_a = average_embeddings([emb_a, emb_b], weights=[3.0, 1.0])
+    even = average_embeddings([emb_a, emb_b])
+    assert cosine_similarity(heavy_a, emb_a) > cosine_similarity(even, emb_a)
+    assert cosine_similarity(heavy_a, emb_a) > cosine_similarity(heavy_a, emb_b)
+    assert heavy_a.mean_f0 == pytest.approx(0.75 * emb_a.mean_f0 + 0.25 * emb_b.mean_f0)
+
+
+def test_average_embeddings_rejects_bad_input():
+    embedding = embed_features(*_features_for(SPEAKER_A, seed=1))
+    with pytest.raises(ValueError, match="zero embeddings"):
+        average_embeddings([])
+    with pytest.raises(ValueError, match="must match"):
+        average_embeddings([embedding], weights=[1.0, 2.0])
+    with pytest.raises(ValueError, match="positive value"):
+        average_embeddings([embedding], weights=[0.0])

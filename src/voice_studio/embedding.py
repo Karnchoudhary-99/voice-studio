@@ -106,6 +106,40 @@ def cosine_similarity(a: SpeakerEmbedding, b: SpeakerEmbedding) -> float:
     return float(np.dot(a.vector, b.vector))
 
 
+def average_embeddings(
+    embeddings: list[SpeakerEmbedding],
+    weights: list[float] | None = None,
+) -> SpeakerEmbedding:
+    """Average several embeddings of the same voice into one profile.
+
+    The unit vectors are averaged (duration-weighted when ``weights``
+    are given) and renormalised, so random per-clip variation —
+    different sentences, recording noise — partly cancels while the
+    speaker's stable timbre survives. The scalar stats are the same
+    weighted average of the per-clip stats.
+    """
+    if not embeddings:
+        raise ValueError("cannot average zero embeddings")
+    if weights is None:
+        weights = [1.0] * len(embeddings)
+    if len(weights) != len(embeddings):
+        raise ValueError("weights must match the number of embeddings")
+    total = float(sum(weights))
+    if total <= 0.0:
+        raise ValueError("weights must sum to a positive value")
+    scaled = [w / total for w in weights]
+    vector = sum(w * emb.vector for w, emb in zip(scaled, embeddings))
+    norm = float(np.linalg.norm(vector))
+    if norm == 0.0:
+        raise ValueError("averaged embedding vector is all zeros")
+    return SpeakerEmbedding(
+        vector=vector / norm,
+        mean_f0=float(sum(w * emb.mean_f0 for w, emb in zip(scaled, embeddings))),
+        f0_std=float(sum(w * emb.f0_std for w, emb in zip(scaled, embeddings))),
+        voiced_fraction=float(sum(w * emb.voiced_fraction for w, emb in zip(scaled, embeddings))),
+    )
+
+
 def embed_samples(samples: np.ndarray, sample_rate: int = 16000) -> SpeakerEmbedding:
     """Embed raw audio directly, without writing it to a file first.
 

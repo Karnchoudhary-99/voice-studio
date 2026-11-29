@@ -27,6 +27,7 @@ from voice_studio.library import (
     default_library_dir,
     describe_entry,
 )
+from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
 from voice_studio.tts import speak
 
 
@@ -122,6 +123,12 @@ def build_parser() -> argparse.ArgumentParser:
         "eval", help="Run the gold-set quality evaluation (exit 1 if any case fails)."
     )
     eval_cmd.add_argument("--report", help="Write a Markdown report to this path.")
+
+    serve_cmd = subparsers.add_parser(
+        "serve", help="Serve the studio as a JSON HTTP API (default 127.0.0.1:8000)."
+    )
+    serve_cmd.add_argument("--host", default=DEFAULT_HOST, help="Bind host (default 127.0.0.1).")
+    serve_cmd.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port (default 8000).")
 
     library = subparsers.add_parser(
         "library", help="Manage the voice library (save, list, and share voices)."
@@ -390,6 +397,11 @@ def _eval(args: argparse.Namespace) -> int:
     return 0 if report.pass_rate == 1.0 else 1
 
 
+def _serve(args: argparse.Namespace) -> int:
+    serve(host=args.host, port=args.port, library=_library(args))
+    return 0
+
+
 def _library(args: argparse.Namespace) -> VoiceLibrary:
     return VoiceLibrary(args.library or default_library_dir())
 
@@ -574,6 +586,8 @@ def main(argv=None) -> int:
         return _evaluate(args)
     if args.command == "eval":
         return _eval(args)
+    if args.command == "serve":
+        return _serve(args)
     if args.command == "library":
         return _library_cmd(args)
     if args.list_voices:

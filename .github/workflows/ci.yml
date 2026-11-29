@@ -27,3 +27,4 @@ jobs:
       - run: python examples/api_demo.py
       - run: python examples/batch_demo.py
       - run: python examples/verify_demo.py
+      - run: python examples/morph_demo.py

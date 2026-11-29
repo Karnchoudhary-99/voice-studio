@@ -18,6 +18,7 @@ reference recording, then speak any text in that voice.
 - [x] HTTP API (JSON endpoints + `voice-studio serve`)
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
 - [x] Speaker verification (accept/reject a clip against a profile, EER-calibrated threshold)
+- [x] Voice morphing (blend two profiles into a new voice)
 
 ## Design
 
@@ -379,6 +380,35 @@ Run the verification demo:
 
 ```bash
 python examples/verify_demo.py
+```
+
+## Voice morphing
+
+A cloned voice is a point in embedding space, so the space
+between two voices is a voice too. Morphing blends two speaker
+profiles — timbre by spherical interpolation of their embeddings,
+pitch by geometric mean — into a new voice that can be cloned,
+spoken, or saved to the library.
+
+```bash
+# Blend alice and bob halfway and save the new voice.
+voice-studio morph alice.json bob.json --weight 0.5 --save blend.json
+
+# Blend mostly alice, and speak a sentence in the blended voice.
+voice-studio morph alice.json bob.json --weight 0.25 \
+  --speak "Hello from a blended voice." --out blend.wav
+```
+
+Baseline (2026-11-29, `docs/morph-baseline.md`): blending the two
+synthetic speakers is symmetric — at weight 0.5 the blend scores
+0.907 to each parent, and the pitch (153 Hz) is the geometric mean
+of the parents' 117 Hz and 201 Hz. Speaking in the halfway voice
+scores 0.899 similarity to the blend.
+
+Run the morph demo:
+
+```bash
+python examples/morph_demo.py
 ```
 
 ## HTTP API

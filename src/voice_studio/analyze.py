@@ -13,16 +13,18 @@ from dataclasses import asdict, dataclass, field
 
 from voice_studio.audio import (
     TARGET_SAMPLE_RATE,
+    condition_reference,
     frame_signal,
     load_wav,
     peak_normalize,
     resample,
     trim_silence,
 )
-from voice_studio.embedding import SpeakerEmbedding, embed_features
+from voice_studio.embedding import SpeakerEmbedding, average_embeddings, embed_features
 from voice_studio.features import mfcc, pitch_track, spectral_centroid
 
 MIN_REFERENCE_SECONDS = 1.0
+MIN_MULTI_REFERENCE_SECONDS = 0.5
 
 
 @dataclass
@@ -37,6 +39,7 @@ class SpeakerProfile:
     mean_f0: float
     f0_std: float
     embedding: SpeakerEmbedding
+    n_references: int = 1
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -65,6 +68,7 @@ class SpeakerProfile:
             mean_f0=data["mean_f0"],
             f0_std=data["f0_std"],
             embedding=emb,
+            n_references=data.get("n_references", 1),
         )
 
     def save(self, path: str) -> None:
@@ -85,50 +89,120 @@ class AnalysisResult:
     n_frames: int = field(default=0)
 
 
-def analyze_reference(
-    path: str,
-    name: str | None = None,
-    target_sample_rate: int = TARGET_SAMPLE_RATE,
-) -> AnalysisResult:
-    """Analyse a reference clip and return its speaker profile.
+def _embed_trimmed(trimmed, sample_rate: int) -> tuple[SpeakerEmbedding, int]:
+    """Embed trimmed speech frames; raises when there are none."""
+    frames = frame_signal(trimmed, sample_rate)
+    if len(frames) == 0:
+        raise ValueError("reference clip produced no analysis frames")
+    coeffs = mfcc(frames, sample_rate)
+    f0s = pitch_track(frames, sample_rate)
+    centroids = spectral_centroid(frames, sample_rate)
+    return embed_features(coeffs, f0s, centroids), len(frames)
 
-    Raises ``AudioError`` for unreadable files and ``ValueError`` when
-    the clip is too short or contains no usable speech.
+
+def _load_conditioned(path: str, target_sample_rate: int, denoise: bool):
+    """Load a clip, resample, and condition it for analysis.
+
+    Returns ``(trimmed_samples, duration_s)``.
     """
     samples, sample_rate = load_wav(path)
     if sample_rate != target_sample_rate:
         samples = resample(samples, sample_rate, target_sample_rate)
-    samples = peak_normalize(samples)
-    trimmed = trim_silence(samples, target_sample_rate)
-    if len(trimmed) / target_sample_rate < MIN_REFERENCE_SECONDS:
+    if denoise:
+        trimmed = condition_reference(samples, target_sample_rate, denoise=True)
+    else:
+        trimmed = trim_silence(peak_normalize(samples), target_sample_rate)
+    return trimmed, len(trimmed) / target_sample_rate
+
+
+def analyze_reference(
+    path: str,
+    name: str | None = None,
+    target_sample_rate: int = TARGET_SAMPLE_RATE,
+    denoise: bool = False,
+) -> AnalysisResult:
+    """Analyse a reference clip and return its speaker profile.
+
+    Raises ``AudioError`` for unreadable files and ``ValueError`` when
+    the clip is too short or contains no usable speech. Pass
+    ``denoise=True`` to gate out steady background noise and level
+    the clip first — useful for phone recordings; off by default so
+    clean studio clips are analysed untouched.
+    """
+    trimmed, duration_s = _load_conditioned(path, target_sample_rate, denoise)
+    if duration_s < MIN_REFERENCE_SECONDS:
         raise ValueError(
             f"reference clip {path!r} has less than {MIN_REFERENCE_SECONDS:.0f}s "
             "of usable speech after silence trimming"
         )
-    frames = frame_signal(trimmed, target_sample_rate)
-    if len(frames) == 0:
-        raise ValueError(f"reference clip {path!r} produced no analysis frames")
-    coeffs = mfcc(frames, target_sample_rate)
-    f0s = pitch_track(frames, target_sample_rate)
-    centroids = spectral_centroid(frames, target_sample_rate)
-    embedding = embed_features(coeffs, f0s, centroids)
+    embedding, n_frames = _embed_trimmed(trimmed, target_sample_rate)
     profile = SpeakerProfile(
         name=name or path.rsplit("/", 1)[-1],
         source_path=path,
         sample_rate=target_sample_rate,
-        duration_s=len(trimmed) / target_sample_rate,
+        duration_s=duration_s,
         voiced_fraction=embedding.voiced_fraction,
         mean_f0=embedding.mean_f0,
         f0_std=embedding.f0_std,
         embedding=embedding,
     )
-    return AnalysisResult(profile=profile, n_frames=len(frames))
+    return AnalysisResult(profile=profile, n_frames=n_frames)
+
+
+def analyze_references(
+    paths: list[str],
+    name: str | None = None,
+    target_sample_rate: int = TARGET_SAMPLE_RATE,
+    denoise: bool = True,
+) -> AnalysisResult:
+    """Analyse several clips of the same voice into one profile.
+
+    Each clip is conditioned (denoised + levelled) and embedded on
+    its own, then the embeddings are averaged with weights by usable
+    duration — per-clip noise and sentence variation partly cancel,
+    so the averaged profile is a steadier fingerprint than any
+    single clip. Every clip must hold at least
+    ``MIN_MULTI_REFERENCE_SECONDS`` of usable speech; a clip that
+    does not is rejected by name instead of silently dragging the
+    average down.
+    """
+    if not paths:
+        raise ValueError("at least one reference clip is required")
+    embeddings: list[SpeakerEmbedding] = []
+    durations: list[float] = []
+    total_frames = 0
+    for path in paths:
+        trimmed, duration_s = _load_conditioned(path, target_sample_rate, denoise)
+        if duration_s < MIN_MULTI_REFERENCE_SECONDS:
+            raise ValueError(
+                f"reference clip {path!r} has less than "
+                f"{MIN_MULTI_REFERENCE_SECONDS:.1f}s of usable speech "
+                "after silence trimming"
+            )
+        embedding, n_frames = _embed_trimmed(trimmed, target_sample_rate)
+        embeddings.append(embedding)
+        durations.append(duration_s)
+        total_frames += n_frames
+    embedding = average_embeddings(embeddings, weights=durations)
+    profile = SpeakerProfile(
+        name=name or paths[0].rsplit("/", 1)[-1],
+        source_path=paths[0],
+        sample_rate=target_sample_rate,
+        duration_s=float(sum(durations)),
+        voiced_fraction=embedding.voiced_fraction,
+        mean_f0=embedding.mean_f0,
+        f0_std=embedding.f0_std,
+        embedding=embedding,
+        n_references=len(paths),
+    )
+    return AnalysisResult(profile=profile, n_frames=total_frames)
 
 
 def describe(profile: SpeakerProfile) -> str:
     """One-paragraph human-readable summary of a speaker profile."""
+    refs = f" from {profile.n_references} reference clips" if profile.n_references > 1 else ""
     return (
-        f"Voice {profile.name!r}: {profile.duration_s:.1f}s of reference audio, "
+        f"Voice {profile.name!r}: {profile.duration_s:.1f}s of reference audio{refs}, "
         f"mean pitch {profile.mean_f0:.0f} Hz (±{profile.f0_std:.0f}), "
         f"{profile.voiced_fraction:.0%} of frames voiced."
     )

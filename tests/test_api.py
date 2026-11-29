@@ -3,6 +3,7 @@
 import base64
 import json
 
+import numpy as np
 import pytest
 
 from voice_studio.analyze import analyze_reference
@@ -79,6 +80,17 @@ def test_analyze_returns_profile(api):
     assert profile["name"] == "alice"
     assert profile["mean_f0"] == pytest.approx(SPEAKER_A.base_f0, rel=0.25)
     assert response.payload["n_frames"] > 100
+    assert response.payload["quality"]["verdict"] == "excellent"
+
+
+def test_analyze_returns_quality_for_noisy_upload(api):
+    rng = np.random.default_rng(0)
+    clean = _utterance(SPEAKER_A, seed=1)
+    noisy = clean + rng.normal(0, 0.12, len(clean)).astype(np.float32)
+    response = _call(api, "POST", "/v1/analyze", {"wav_base64": _wav_b64(noisy), "name": "alice"})
+    assert response.status == 200
+    assert response.payload["quality"]["verdict"] == "usable"
+    assert any("noise" in issue for issue in response.payload["quality"]["issues"])
 
 
 def test_analyze_rejects_bad_base64(api):

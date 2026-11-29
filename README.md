@@ -246,7 +246,7 @@ python examples/library_batch_demo.py
 ### Batch jobs
 
 One job file runs a whole list of studio tasks in order — speak,
-clone, analyze, evaluate — and records each outcome. A failed task
+clone, analyze, evaluate, verify — and records each outcome. A failed task
 is reported and the batch carries on (unless `--stop-on-error` is
 given), so one bad clip does not lose the rest of the run.
 
@@ -265,7 +265,8 @@ A job file (see `examples/batch-jobs.json`):
     {"type": "analyze", "wav": "samples/speaker-a-1.wav", "name": "Alice", "out": "alice.json"},
     {"type": "speak", "text": "Welcome to Mars.", "out": "welcome.wav"},
     {"type": "clone", "wav": "samples/speaker-a-2.wav", "out": "cloned.wav"},
-    {"type": "evaluate", "wav": "samples/speaker-a-1.wav", "out": "eval.md"}
+    {"type": "evaluate", "wav": "samples/speaker-a-1.wav", "out": "eval.md"},
+    {"type": "verify", "wav": "samples/speaker-a-2.wav", "out": "verify.md"}
   ]
 }
 ```
@@ -382,6 +383,12 @@ Run the verification demo:
 python examples/verify_demo.py
 ```
 
+Verification is also available over the HTTP API
+(`POST /v1/verify`, same fields as `/v1/evaluate` plus an optional
+`threshold`) and as a batch task
+(`{"type": "verify", "wav": "clip.wav"}` — a rejected clip fails
+the task, like a failed evaluation).
+
 ## Voice morphing
 
 A cloned voice is a point in embedding space, so the space
@@ -436,6 +443,7 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 | POST | `/v1/clone` | `{"voice": "alice"` or `"profile": {...}`, `"wav_base64": "..."}` → cloned WAV + measurements |
 | POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements |
 | POST | `/v1/evaluate` | `{"voice": "alice", "wav_base64": "..."}` → the four evaluation axes |
+| POST | `/v1/verify` | `{"voice": "alice", "wav_base64": "...", "threshold": 0.85}` → similarity, threshold, accepted |
 
 Errors are JSON too (`{"error": "..."}`) with 400 for bad input,
 404 for an unknown voice or route, and 409 for a duplicate voice.

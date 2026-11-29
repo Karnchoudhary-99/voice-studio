@@ -8,3 +8,4 @@ dist/
 *.mp3
 *.flac
 *.log
+examples/batch-out/

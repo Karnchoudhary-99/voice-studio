@@ -292,3 +292,50 @@ def test_cli_batch_failed_task_exits_1(tmp_path, library, capsys):
     lib_dir = tmp_path / "library"
     assert main(["--library", str(lib_dir), "batch", path]) == 1
     assert "1 failed" in capsys.readouterr().out
+
+
+def test_run_batch_verify_accepts_genuine(tmp_path, library, base_wav):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "verify", "wav": base_wav, "out": "verify.md"}],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.results[0].measurements["accepted"] is True
+    assert result.results[0].measurements["similarity"] > 0.9
+    assert "accepted" in (tmp_path / "out" / "verify.md").read_text()
+
+
+def test_run_batch_verify_rejects_impostor(tmp_path, library):
+    impostor = _sample_wav(tmp_path, SPEAKER_B, 2, "impostor.wav")
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "verify", "wav": impostor}],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert not result.passed
+    assert result.n_failed == 1
+    assert result.results[0].measurements["accepted"] is False
+
+
+def test_run_batch_verify_threshold_override(tmp_path, library):
+    impostor = _sample_wav(tmp_path, SPEAKER_B, 2, "impostor.wav")
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "verify", "wav": impostor, "threshold": 0.5}],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.results[0].measurements["threshold"] == pytest.approx(0.5)
+
+
+def test_load_job_file_rejects_unknown_verify_field(tmp_path):
+    path = _write_jobs(tmp_path, [{"type": "verify"}])
+    with pytest.raises(ValueError, match="missing required field"):
+        load_job_file(path)

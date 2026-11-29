@@ -234,3 +234,67 @@ def test_numpy_types_do_not_leak_into_json(api, alice):
         response = _call(api, method, path, body)
         assert response.status == 200, (method, path, response.payload)
         json.dumps(response.payload)
+
+
+def test_verify_accepts_genuine_clip(api, alice):
+    clip = _utterance(SPEAKER_A, seed=3)
+    response = _call(api, "POST", "/v1/verify", {"profile": alice, "wav_base64": _wav_b64(clip)})
+    assert response.status == 200
+    payload = response.payload
+    assert payload["accepted"] is True
+    assert payload["similarity"] > 0.9
+    assert payload["threshold"] == pytest.approx(0.85)
+    assert payload["margin"] > 0
+    assert payload["voice"] == "alice"
+    assert "accepted" in payload["summary"]
+
+
+def test_verify_rejects_impostor_clip(api, alice):
+    clip = _utterance(SPEAKER_B, seed=3)
+    response = _call(api, "POST", "/v1/verify", {"profile": alice, "wav_base64": _wav_b64(clip)})
+    assert response.status == 200
+    assert response.payload["accepted"] is False
+    assert response.payload["similarity"] < 0.8
+    assert response.payload["margin"] < 0
+
+
+def test_verify_threshold_override(api, alice):
+    clip = _utterance(SPEAKER_B, seed=3)
+    response = _call(
+        api,
+        "POST",
+        "/v1/verify",
+        {"profile": alice, "wav_base64": _wav_b64(clip), "threshold": 0.5},
+    )
+    assert response.status == 200
+    assert response.payload["accepted"] is True
+    assert response.payload["threshold"] == pytest.approx(0.5)
+
+
+def test_verify_by_library_voice(api, alice):
+    assert _call(api, "POST", "/v1/voices", {"profile": alice}).status == 201
+    clip = _utterance(SPEAKER_A, seed=3)
+    response = _call(api, "POST", "/v1/verify", {"voice": "alice", "wav_base64": _wav_b64(clip)})
+    assert response.status == 200
+    assert response.payload["accepted"] is True
+
+
+def test_verify_errors(api, alice):
+    clip = _utterance(SPEAKER_A, seed=3)
+    # No voice and no profile.
+    assert _call(api, "POST", "/v1/verify", {"wav_base64": _wav_b64(clip)}).status == 400
+    # No WAV.
+    assert _call(api, "POST", "/v1/verify", {"profile": alice}).status == 400
+    # Unknown library voice.
+    assert (
+        _call(api, "POST", "/v1/verify", {"voice": "ghost", "wav_base64": _wav_b64(clip)}).status
+        == 404
+    )
+    # Non-numeric threshold.
+    response = _call(
+        api,
+        "POST",
+        "/v1/verify",
+        {"profile": alice, "wav_base64": _wav_b64(clip), "threshold": "high"},
+    )
+    assert response.status == 400

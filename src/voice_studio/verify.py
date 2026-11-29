@@ -18,6 +18,7 @@ measures it on the two built-in synthetic speakers.
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -139,9 +140,7 @@ def calibrate_threshold(
         raise ValueError("need genuine and impostor scores to calibrate")
     candidates = sorted(set(genuine_scores) | set(impostor_scores))
     thresholds = [candidates[0] - 0.001]
-    thresholds += [
-        (a + b) / 2.0 for a, b in zip(candidates, candidates[1:])
-    ]
+    thresholds += [(a + b) / 2.0 for a, b in itertools.pairwise(candidates)]
     thresholds.append(candidates[-1] + 0.001)
     best: ThresholdCalibration | None = None
     for threshold in thresholds:

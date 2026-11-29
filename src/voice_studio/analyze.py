@@ -24,9 +24,12 @@ from voice_studio.audio import (
 )
 from voice_studio.embedding import SpeakerEmbedding, average_embeddings, embed_features
 from voice_studio.features import mfcc, pitch_track, spectral_centroid
+from voice_studio.quality import ReferenceQuality, assess_reference
 
 MIN_REFERENCE_SECONDS = 1.0
 MIN_MULTI_REFERENCE_SECONDS = 0.5
+
+_VERDICT_RANK = {"excellent": 0, "good": 1, "usable": 2, "poor": 3}
 
 
 @dataclass
@@ -85,10 +88,18 @@ class SpeakerProfile:
 
 @dataclass
 class AnalysisResult:
-    """Full analysis output: the profile plus a human-readable summary."""
+    """Full analysis output: the profile plus a human-readable summary.
+
+    ``quality`` scores the recording the profile was built from
+    (``qualities`` holds one entry per clip for multi-reference
+    analysis; ``quality`` is the worst of them, so a single bad
+    clip in the set is never hidden by the average).
+    """
 
     profile: SpeakerProfile
     n_frames: int = field(default=0)
+    quality: ReferenceQuality | None = None
+    qualities: tuple[ReferenceQuality, ...] = ()
 
 
 def _embed_trimmed(trimmed, sample_rate: int) -> tuple[SpeakerEmbedding, int]:
@@ -105,16 +116,19 @@ def _embed_trimmed(trimmed, sample_rate: int) -> tuple[SpeakerEmbedding, int]:
 def _load_conditioned(path: str, target_sample_rate: int, denoise: bool):
     """Load a clip, resample, and condition it for analysis.
 
-    Returns ``(trimmed_samples, duration_s)``.
+    Returns ``(trimmed_samples, duration_s, quality)``. The quality
+    is assessed on the raw recording as given — conditioning (denoise
+    + levelling) would hide the very flaws the report should catch.
     """
     samples, sample_rate = load_wav(path)
     if sample_rate != target_sample_rate:
         samples = resample(samples, sample_rate, target_sample_rate)
+    quality = assess_reference(samples, target_sample_rate)
     if denoise:
         trimmed = condition_reference(samples, target_sample_rate, denoise=True)
     else:
         trimmed = trim_silence(peak_normalize(samples), target_sample_rate)
-    return trimmed, len(trimmed) / target_sample_rate
+    return trimmed, len(trimmed) / target_sample_rate, quality
 
 
 def _make_profile(
@@ -156,6 +170,7 @@ def analyze_samples(
     """
     if sample_rate != target_sample_rate:
         samples = resample(samples, sample_rate, target_sample_rate)
+    quality = assess_reference(samples, target_sample_rate)
     if denoise:
         trimmed = condition_reference(samples, target_sample_rate, denoise=True)
     else:
@@ -174,7 +189,7 @@ def analyze_samples(
         duration_s,
         target_sample_rate,
     )
-    return AnalysisResult(profile=profile, n_frames=n_frames)
+    return AnalysisResult(profile=profile, n_frames=n_frames, quality=quality, qualities=(quality,))
 
 
 def analyze_reference(
@@ -223,9 +238,11 @@ def analyze_references(
         raise ValueError("at least one reference clip is required")
     embeddings: list[SpeakerEmbedding] = []
     durations: list[float] = []
+    qualities: list[ReferenceQuality] = []
     total_frames = 0
     for path in paths:
-        trimmed, duration_s = _load_conditioned(path, target_sample_rate, denoise)
+        trimmed, duration_s, quality = _load_conditioned(path, target_sample_rate, denoise)
+        qualities.append(quality)
         if duration_s < MIN_MULTI_REFERENCE_SECONDS:
             raise ValueError(
                 f"reference clip {path!r} has less than "
@@ -248,7 +265,13 @@ def analyze_references(
         embedding=embedding,
         n_references=len(paths),
     )
-    return AnalysisResult(profile=profile, n_frames=total_frames)
+    worst = max(qualities, key=lambda q: _VERDICT_RANK[q.verdict])
+    return AnalysisResult(
+        profile=profile,
+        n_frames=total_frames,
+        quality=worst,
+        qualities=tuple(qualities),
+    )
 
 
 def describe(profile: SpeakerProfile) -> str:

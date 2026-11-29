@@ -207,3 +207,37 @@ def test_analyze_samples_rejects_silence():
     samples = np.zeros(SR * 3, dtype=np.float32)
     with pytest.raises(ValueError, match="usable speech"):
         analyze_samples(samples, SR)
+
+
+def test_analyze_result_carries_quality(tmp_path):
+    path = _sample_wav(tmp_path, SPEAKER_A, seed=1, name="a1.wav")
+    result = analyze_reference(path, name="alice")
+    assert result.quality is not None
+    assert result.quality.verdict == "excellent"
+    assert result.qualities == (result.quality,)
+
+
+def test_analyze_result_flags_noisy_reference(tmp_path):
+    rng = np.random.default_rng(0)
+    clean = synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=1, sample_rate=SR)
+    noisy = clean + rng.normal(0, 0.05, len(clean)).astype(np.float32)
+    path = tmp_path / "noisy.wav"
+    write_wav(str(path), noisy, SR)
+    result = analyze_reference(str(path), name="alice")
+    assert result.quality is not None
+    assert result.quality.verdict in ("usable", "good")
+    assert any("noise" in issue for issue in result.quality.issues)
+
+
+def test_analyze_references_reports_worst_clip_quality(tmp_path):
+    good = _sample_wav(tmp_path, SPEAKER_A, seed=1, name="good.wav")
+    rng = np.random.default_rng(0)
+    clean = synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=2, sample_rate=SR)
+    noisy = clean + rng.normal(0, 0.05, len(clean)).astype(np.float32)
+    bad = tmp_path / "bad.wav"
+    write_wav(str(bad), noisy, SR)
+    result = analyze_references([good, str(bad)], name="alice")
+    assert len(result.qualities) == 2
+    assert result.qualities[0].verdict == "excellent"
+    assert result.quality.verdict == result.qualities[1].verdict
+    assert result.quality.verdict != "excellent"

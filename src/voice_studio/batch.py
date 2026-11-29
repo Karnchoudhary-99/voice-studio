@@ -35,7 +35,16 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass, field
+
+from voice_studio.analyze import SpeakerProfile, analyze_reference, analyze_references
+from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
+from voice_studio.clone import VoiceModel, clone_voice
+from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.eval import evaluate_file
+from voice_studio.library import VoiceLibrary
+from voice_studio.tts import speak
 
 JOB_FORMAT_VERSION = 1
 
@@ -133,3 +142,161 @@ def load_job_file(path: str) -> BatchJob:
         raise ValueError(f"{path}: 'out_dir' must be a string")
     tasks = [_validate_task(raw, index) for index, raw in enumerate(raw_jobs)]
     return BatchJob(tasks=tasks, defaults=defaults, out_dir=out_dir, source_path=path)
+
+
+# --- Results ---------------------------------------------------------------
+
+
+@dataclass
+class TaskResult:
+    """The outcome of one task: what it produced, or why it failed."""
+
+    index: int
+    kind: str
+    status: str  # "ok" | "failed" | "skipped"
+    summary: str = ""
+    out: str | None = None
+    measurements: dict = field(default_factory=dict)
+    error: str = ""
+    duration_s: float = 0.0
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+    def to_dict(self) -> dict:
+        return {
+            "index": self.index,
+            "type": self.kind,
+            "status": self.status,
+            "summary": self.summary,
+            "out": self.out,
+            "measurements": self.measurements,
+            "error": self.error,
+            "duration_s": round(self.duration_s, 3),
+        }
+
+
+@dataclass
+class BatchResult:
+    """The outcome of a whole batch run."""
+
+    results: list[TaskResult]
+    duration_s: float = 0.0
+
+    @property
+    def n_ok(self) -> int:
+        return sum(1 for result in self.results if result.status == "ok")
+
+    @property
+    def n_failed(self) -> int:
+        return sum(1 for result in self.results if result.status == "failed")
+
+    @property
+    def n_skipped(self) -> int:
+        return sum(1 for result in self.results if result.status == "skipped")
+
+    @property
+    def passed(self) -> bool:
+        return self.n_failed == 0 and self.n_skipped == 0
+
+    def headline(self) -> str:
+        return (
+            f"Batch: {self.n_ok}/{len(self.results)} tasks ok, "
+            f"{self.n_failed} failed, {self.n_skipped} skipped "
+            f"({self.duration_s:.1f}s)"
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "tasks": [result.to_dict() for result in self.results],
+            "ok": self.n_ok,
+            "failed": self.n_failed,
+            "skipped": self.n_skipped,
+            "duration_s": round(self.duration_s, 3),
+        }
+
+
+def _resolve_profile(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> SpeakerProfile:
+    """Resolve a task's voice: library name, profile file, or job default."""
+    voice = task.get("voice") or job.defaults.get("voice")
+    profile_path = task.get("profile") or job.defaults.get("profile")
+    if voice:
+        try:
+            return library.get(voice).profile
+        except KeyError as exc:
+            raise ValueError(f"voice {voice!r} is not in the library") from exc
+    if profile_path:
+        try:
+            return SpeakerProfile.load(job.input_path(profile_path))
+        except (OSError, ValueError, KeyError) as exc:
+            raise ValueError(f"cannot load profile {profile_path!r}: {exc}") from exc
+    raise ValueError("task needs a voice: give 'voice' (library name) or 'profile' (file)")
+
+
+def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    profile = _resolve_profile(task, job, library)
+    out = task.get("out")
+    if not out:
+        raise ValueError("speak task needs an 'out' path for the WAV")
+    out_path = job.output_path(out)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    result = speak(task.get("text"), VoiceModel.from_profile(profile), seed=int(task.get("seed", 0)))
+    write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=(
+            f"spoke {result.n_words} words in {profile.name!r} "
+            f"({result.duration_s:.1f}s, similarity {result.similarity:.3f})"
+        ),
+        out=out_path,
+        measurements={
+            "words": result.n_words,
+            "duration_s": round(result.duration_s, 2),
+            "mean_f0": round(result.mean_f0, 1),
+            "similarity": round(result.similarity, 3),
+        },
+    )
+
+
+def _run_clone(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    profile = _resolve_profile(task, job, library)
+    out = task.get("out")
+    if not out:
+        raise ValueError("clone task needs an 'out' path for the WAV")
+    samples, sample_rate = load_wav(job.input_path(task.get("wav")))
+    if sample_rate != TARGET_SAMPLE_RATE:
+        samples = resample(samples, sample_rate, TARGET_SAMPLE_RATE)
+    model = VoiceModel.from_profile(profile)
+    result = clone_voice(
+        samples,
+        TARGET_SAMPLE_RATE,
+        model,
+        preserve_formants=not task.get("no_formant_preservation", False),
+        match_timbre=not task.get("no_timbre_match", False),
+    )
+    similarity = float(
+        cosine_similarity(embed_samples(result.samples, TARGET_SAMPLE_RATE), model.embedding)
+    )
+    out_path = job.output_path(out)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=(
+            f"cloned toward {profile.name!r}: "
+            f"{result.source_f0:.0f} Hz -> {result.target_f0:.0f} Hz, "
+            f"similarity {similarity:.3f}"
+        ),
+        out=out_path,
+        measurements={
+            "source_f0": round(result.source_f0, 1),
+            "target_f0": round(result.target_f0, 1),
+            "pitch_ratio": round(result.pitch_ratio, 2),
+            "similarity": round(similarity, 3),
+        },
+    )

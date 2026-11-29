@@ -13,6 +13,7 @@ from voice_studio.features import (
     pitch_track,
     power_spectrum,
     spectral_centroid,
+    spectral_envelope,
 )
 
 SR = 16000
@@ -97,3 +98,44 @@ def test_spectral_centroid_brighter_for_high_tone():
     assert np.mean(low) < np.mean(high)
     assert np.mean(low) == pytest.approx(300.0, rel=0.25)
     assert np.mean(high) == pytest.approx(3000.0, rel=0.25)
+
+
+def test_spectral_envelope_flat_for_flat_spectrum():
+    flat = np.ones((4, 257))
+    envelope = spectral_envelope(flat)
+    assert envelope.shape == (4, 257)
+    # A flat spectrum has no formants: the envelope stays flat.
+    assert np.allclose(envelope, envelope[:, :1], rtol=0.05)
+
+
+def test_spectral_envelope_peaks_at_tone_frequency():
+    frames = frame_signal(_tone(1000.0), SR)
+    magnitudes = np.sqrt(power_spectrum(frames, n_fft=512))
+    envelope = spectral_envelope(magnitudes)
+    freqs = np.linspace(0, SR / 2.0, 257)
+    peak_freq = freqs[int(np.argmax(np.mean(envelope, axis=0)))]
+    assert peak_freq == pytest.approx(1000.0, abs=100.0)
+
+
+def test_spectral_envelope_is_smoother_than_spectrum():
+    # A harmonic stack has a spiky spectrum; its envelope keeps the
+    # broad shape (formants) and drops the harmonic ripple.
+    from voice_studio.synth import SPEAKER_A, synthesize_utterance
+
+    samples = synthesize_utterance(SPEAKER_A, duration_s=1.0, seed=0, sample_rate=SR)
+    frames = frame_signal(samples, SR)
+    magnitudes = np.sqrt(power_spectrum(frames, n_fft=512))
+    envelope = spectral_envelope(magnitudes)
+    log_mag = np.log(np.maximum(magnitudes, 1e-10))
+    log_env = np.log(np.maximum(envelope, 1e-10))
+    ripple_mag = np.mean(np.abs(np.diff(log_mag, axis=1)))
+    ripple_env = np.mean(np.abs(np.diff(log_env, axis=1)))
+    assert ripple_env < 0.5 * ripple_mag
+    # ...while still tracking the spectrum's overall level.
+    assert np.corrcoef(log_mag.ravel(), log_env.ravel())[0, 1] > 0.5
+
+
+def test_spectral_envelope_single_frame_shape():
+    envelope = spectral_envelope(np.ones(257))
+    assert envelope.shape == (257,)
+    assert np.all(np.isfinite(envelope))

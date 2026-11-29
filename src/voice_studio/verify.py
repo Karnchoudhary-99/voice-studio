@@ -147,8 +147,10 @@ def calibrate_threshold(
         far = false_accept_rate(impostor_scores, threshold)
         frr = false_reject_rate(genuine_scores, threshold)
         eer = (far + frr) / 2.0
-        if best is None or abs(far - frr) < abs(best.far - best.frr) - 1e-12 or (
-            abs(abs(far - frr) - abs(best.far - best.frr)) <= 1e-12 and eer < best.eer
+        if (
+            best is None
+            or abs(far - frr) < abs(best.far - best.frr) - 1e-12
+            or (abs(abs(far - frr) - abs(best.far - best.frr)) <= 1e-12 and eer < best.eer)
         ):
             best = ThresholdCalibration(threshold=threshold, eer=eer, far=far, frr=frr)
     assert best is not None
@@ -218,10 +220,16 @@ def evaluate_verification(seed: int = 0, n_pairs: int = 5) -> VerificationReport
             genuine = _test_samples(speaker, seed + 100 + index)
             impostor = _test_samples(other, seed + 100 + index)
             report.genuine_scores.append(
-                float(cosine_similarity(embed_samples(genuine, TARGET_SAMPLE_RATE), profile.embedding))
+                float(
+                    cosine_similarity(embed_samples(genuine, TARGET_SAMPLE_RATE), profile.embedding)
+                )
             )
             report.impostor_scores.append(
-                float(cosine_similarity(embed_samples(impostor, TARGET_SAMPLE_RATE), profile.embedding))
+                float(
+                    cosine_similarity(
+                        embed_samples(impostor, TARGET_SAMPLE_RATE), profile.embedding
+                    )
+                )
             )
     report.calibration = calibrate_threshold(report.genuine_scores, report.impostor_scores)
     return report

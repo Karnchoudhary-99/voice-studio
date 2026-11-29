@@ -20,6 +20,7 @@ reference recording, then speak any text in that voice.
 - [x] Speaker verification (accept/reject a clip against a profile, EER-calibrated threshold)
 - [x] Voice morphing (blend two profiles into a new voice)
 - [x] Speaker identification (rank a clip against every library voice)
+- [x] Reference quality assessment (score a recording before cloning: verdict, issues, tips)
 
 ## Design
 
@@ -88,6 +89,35 @@ added (see the demo): a single noisy clip scores 0.86 against the
 clean profile, denoised 0.90, three clips averaged 0.86, and three
 clips averaged + denoised 0.92. Short clips (under 0.5 s of usable
 speech) are rejected by name instead of dragging the average down.
+
+### Reference quality — check the recording before cloning
+
+A clone is only as good as its reference, so every analysis scores
+the recording first (on the raw clip, before conditioning can hide
+the flaws) and `analyze` prints the verdict with tips when it is
+`usable` or `poor`. The check measures voiced duration and fraction,
+level and clipping, an SNR estimate from the quietest frames, and
+pitch stability — and `voice-studio quality` runs the same check
+standalone.
+
+```bash
+# Score a recording before cloning from it.
+voice-studio quality reference.wav
+# Reference quality: usable
+#   Duration: 3.0s (3.0s of speech, 100% voiced)
+#   SNR: 4 dB
+#   Level: RMS 0.1798, peak 1.000, clipped 0.0%
+#   Pitch spread: ±1.0 semitones
+#   Issue: very noisy (SNR 4 dB)
+#   Tip: record in a quieter room, or analyse with --denoise
+```
+
+Measured baseline (`docs/quality-baseline.md`, from
+`python examples/quality_demo.py`): a clean 3 s reference scores
+`excellent`; heavy noise (RMS 0.12) drops it to `usable` at SNR
+4 dB, 3.7% clipping to `good`, a 0.5 s clip and pure silence to
+`poor`. For several clips, `analyze` reports one quality entry per
+clip and surfaces the worst as the headline.
 
 ```bash
 # Generate the demo samples (synthetic voices, gitignored WAVs):

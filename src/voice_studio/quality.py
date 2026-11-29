@@ -231,7 +231,10 @@ def assess_reference(
             f"{clipping_fraction:.1%} of samples are clipped",
             "lower the recording level slightly to avoid clipping",
         )
-    elif clipping_fraction > 0.0:
+    elif clipping_fraction > 0.0005:
+        # A handful of clipped samples (fewer than ~1 in 2000) is
+        # inaudible and not worth flagging — below this the count is
+        # usually a single peak hitting full scale, not real clipping.
         penalise(
             5.0,
             f"a few samples clip ({clipping_fraction:.2%})",

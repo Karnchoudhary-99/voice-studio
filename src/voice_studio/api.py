@@ -13,6 +13,7 @@ can be driven from another process, a web page, or a curl tour:
 - ``POST /v1/clone`` — reshape a recording into a cloned voice.
 - ``POST /v1/speak`` — speak text in a cloned voice.
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
+- ``POST /v1/verify`` — accept/reject a clip against a claimed voice.
 
 Audio travels as base64-encoded WAV bytes (``wav_base64`` fields),
 profiles as the same JSON ``SpeakerProfile.to_dict`` produces, so any
@@ -45,6 +46,7 @@ from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
 from voice_studio.tts import speak
+from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
 
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
@@ -164,6 +166,8 @@ class VoiceStudioApi:
             return self._speak(request.json_body())
         if method == "POST" and path == "/v1/evaluate":
             return self._evaluate(request.json_body())
+        if method == "POST" and path == "/v1/verify":
+            return self._verify(request.json_body())
         raise ApiError(404, f"no route for {request.method} {request.path}")
 
     # --- library -----------------------------------------------------------
@@ -340,6 +344,30 @@ class VoiceStudioApi:
                 "target_f0": model.mean_f0,
                 "similarity": result.similarity,
                 "voice": describe_model(model),
+            },
+        )
+
+    def _verify(self, data: dict) -> Response:
+        profile = self._profile_from_body(data)
+        samples, sample_rate = _wav_field(data, "wav_base64")
+        threshold = data.get("threshold", DEFAULT_VERIFY_THRESHOLD)
+        if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
+            raise ApiError(400, "field 'threshold' must be a number")
+        result = verify_samples(
+            _at_16k(samples, sample_rate),
+            TARGET_SAMPLE_RATE,
+            profile,
+            threshold=float(threshold),
+        )
+        return Response(
+            200,
+            {
+                "similarity": result.similarity,
+                "threshold": result.threshold,
+                "accepted": result.accepted,
+                "margin": result.margin,
+                "voice": profile.name,
+                "summary": result.describe(),
             },
         )
 

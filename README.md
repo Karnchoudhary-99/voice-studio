@@ -14,6 +14,7 @@ reference recording, then speak any text in that voice.
 - [x] Voice library (save, list, and manage cloned voices)
 - [x] Quality evaluation (similarity scoring vs the reference)
 - [x] CLI + demo
+- [x] Multi-reference profiles (average several clips, denoise + level conditioning)
 
 ## Design
 
@@ -54,6 +55,34 @@ same-speaker cosine similarity 0.96, cross-speaker 0.60–0.74, so the
 deliberately centred and scaled (see `src/voice_studio/embedding.py`)
 because the parts every voice shares would otherwise push every
 cosine toward 1.
+
+### Several clips, noisy recordings
+
+One clip is rarely the whole story — give `analyze` several clips
+of the same voice and it averages them into one steadier profile,
+after denoising and levelling each clip. A single clip can also be
+denoised with `--denoise` (off by default for one clip, on for
+several; `--no-denoise` turns it off).
+
+```bash
+# Three phone recordings of the same voice -> one averaged profile.
+voice-studio analyze take1.wav take2.wav take3.wav --name alice --save alice.json
+
+# Denoise a single noisy clip before analysis.
+voice-studio analyze noisy.wav --denoise --save noisy.json
+
+# Run the demo (three noisy clips vs one clean profile):
+python examples/multi_reference_demo.py
+```
+
+Conditioning is a gentle spectral gate: the noise spectrum is
+estimated from the quietest frames and subtracted once, keeping at
+least half of every bin — aggressive gating was measured to distort
+the voice itself. Measured on synthetic voices with white noise
+added (see the demo): a single noisy clip scores 0.86 against the
+clean profile, denoised 0.90, three clips averaged 0.86, and three
+clips averaged + denoised 0.92. Short clips (under 0.5 s of usable
+speech) are rejected by name instead of dragging the average down.
 
 ```bash
 # Generate the demo samples (synthetic voices, gitignored WAVs):

@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from voice_studio.audio import write_wav
 from voice_studio.cli import main
@@ -199,3 +200,25 @@ def test_cli_eval_report_writes_markdown(tmp_path, capsys):
     assert "evaluation report" in text
     assert "clone-b-as-a" in text
     assert "Thresholds:" in text
+
+
+def test_cli_analyze_multiple_references(tmp_path, capsys):
+    a1 = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    a2 = _sample_wav(tmp_path, SPEAKER_A, 2, "a2.wav")
+    saved = tmp_path / "alice.json"
+    assert main(["analyze", a1, a2, "--name", "alice", "--save", str(saved)]) == 0
+    out = capsys.readouterr().out
+    assert "2 reference clips" in out
+    data = json.loads(saved.read_text())
+    assert data["n_references"] == 2
+    assert data["duration_s"] == pytest.approx(6.0, abs=0.6)
+
+
+def test_cli_analyze_denoise_flags(tmp_path, capsys):
+    path = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    assert main(["analyze", path, "--denoise"]) == 0
+    assert main(["analyze", path, "--no-denoise"]) == 0
+    a2 = _sample_wav(tmp_path, SPEAKER_A, 2, "a2.wav")
+    assert main(["analyze", path, a2, "--no-denoise"]) == 0
+    out = capsys.readouterr().out
+    assert "2 reference clips" in out

@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from voice_studio.analyze import analyze_reference, describe
+from voice_studio.analyze import analyze_reference, analyze_references, describe
 from voice_studio.audio import write_wav
 from voice_studio.embedding import cosine_similarity
 from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
@@ -103,3 +103,82 @@ def test_write_wav_round_trip(tmp_path):
     loaded, sr = load_wav(str(path))
     assert sr == SR
     np.testing.assert_allclose(loaded, samples, atol=1e-3)
+
+
+def _noisy_wav(tmp_path, seed, name, noise_level=0.08):
+    rng = np.random.default_rng(100 + seed)
+    samples = synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=seed, sample_rate=SR)
+    noisy = np.clip(samples + rng.normal(0, noise_level, len(samples)).astype(np.float32), -1, 1)
+    path = tmp_path / name
+    write_wav(str(path), noisy, SR)
+    return str(path)
+
+
+def test_analyze_references_averages_noisy_clips(tmp_path):
+    clean = analyze_reference(_sample_wav(tmp_path, SPEAKER_A, seed=0, name="clean.wav")).profile
+    noisy_paths = [_noisy_wav(tmp_path, seed=k, name=f"noisy{k}.wav") for k in range(3)]
+    singles = [
+        cosine_similarity(clean.embedding, analyze_reference(path).profile.embedding)
+        for path in noisy_paths
+    ]
+    result = analyze_references(noisy_paths, name="alice-noisy")
+    profile = result.profile
+    assert profile.n_references == 3
+    assert profile.duration_s == pytest.approx(9.0, abs=0.6)
+    assert result.n_frames > 3 * 100
+    multi = cosine_similarity(clean.embedding, profile.embedding)
+    assert multi > float(np.mean(singles))
+    assert multi > 0.9
+    assert "3 reference clips" in describe(profile)
+
+
+def test_analyze_reference_denoise_improves_noisy_clip(tmp_path):
+    clean = analyze_reference(_sample_wav(tmp_path, SPEAKER_A, seed=0, name="clean.wav")).profile
+    noisy = _noisy_wav(tmp_path, seed=1, name="noisy.wav")
+    plain = cosine_similarity(clean.embedding, analyze_reference(noisy).profile.embedding)
+    denoised = cosine_similarity(
+        clean.embedding, analyze_reference(noisy, denoise=True).profile.embedding
+    )
+    assert denoised > plain + 0.03
+
+
+def test_analyze_references_save_load_round_trip(tmp_path):
+    paths = [_sample_wav(tmp_path, SPEAKER_A, seed=k, name=f"a{k}.wav") for k in range(2)]
+    profile = analyze_references(paths, name="alice").profile
+    saved = tmp_path / "alice.json"
+    profile.save(str(saved))
+    from voice_studio.analyze import SpeakerProfile
+
+    restored = SpeakerProfile.load(str(saved))
+    assert restored.n_references == 2
+    assert restored.name == "alice"
+    assert cosine_similarity(restored.embedding, profile.embedding) == pytest.approx(1.0)
+
+
+def test_speaker_profile_loads_legacy_json_without_n_references(tmp_path):
+    profile = analyze_reference(_sample_wav(tmp_path, SPEAKER_A, seed=1, name="a1.wav")).profile
+    data = profile.to_dict()
+    del data["n_references"]
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(data))
+    from voice_studio.analyze import SpeakerProfile
+
+    restored = SpeakerProfile.load(str(legacy))
+    assert restored.n_references == 1
+
+
+def test_analyze_references_rejects_short_clip(tmp_path):
+    good = _sample_wav(tmp_path, SPEAKER_A, seed=1, name="good.wav")
+    short = tmp_path / "short.wav"
+    write_wav(
+        str(short),
+        synthesize_utterance(SPEAKER_A, duration_s=0.3, seed=2, sample_rate=SR),
+        SR,
+    )
+    with pytest.raises(ValueError, match="usable speech"):
+        analyze_references([good, str(short)])
+
+
+def test_analyze_references_rejects_empty_list():
+    with pytest.raises(ValueError, match="at least one"):
+        analyze_references([])

@@ -248,3 +248,49 @@ def test_cli_serve_wires_host_port_and_library(monkeypatch, tmp_path):
         "port": 8123,
         "library_path": str(tmp_path / "lib"),
     }
+
+
+def _profile_json(tmp_path, spec, seed, name):
+    path = _sample_wav(tmp_path, spec, seed, f"{name}.wav")
+    saved = tmp_path / f"{name}.json"
+    assert main(["analyze", path, "--name", name, "--save", str(saved)]) == 0
+    return str(saved)
+
+
+def test_cli_verify_accepts_genuine(tmp_path, capsys):
+    profile = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
+    clip = _sample_wav(tmp_path, SPEAKER_A, 2, "a2.wav")
+    assert main(["verify", profile, clip]) == 0
+    out = capsys.readouterr().out
+    assert "accepted" in out
+    assert "similarity" in out
+
+
+def test_cli_verify_rejects_impostor(tmp_path, capsys):
+    profile = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
+    clip = _sample_wav(tmp_path, SPEAKER_B, 2, "b2.wav")
+    assert main(["verify", profile, clip]) == 1
+    out = capsys.readouterr().out
+    assert "rejected" in out
+
+
+def test_cli_verify_threshold_override(tmp_path, capsys):
+    profile = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
+    clip = _sample_wav(tmp_path, SPEAKER_B, 2, "b2.wav")
+    # A low threshold accepts even the impostor clip.
+    assert main(["verify", profile, clip, "--threshold", "0.5"]) == 0
+    out = capsys.readouterr().out
+    assert "accepted" in out
+
+
+def test_cli_verify_calibrate(tmp_path, capsys):
+    assert main(["verify", "--calibrate"]) == 0
+    out = capsys.readouterr().out
+    assert "EER threshold" in out
+    assert "EER 0.0%" in out
+
+
+def test_cli_verify_needs_clip_or_profile(tmp_path, capsys):
+    assert main(["verify"]) == 2
+    profile = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
+    assert main(["verify", profile]) == 2

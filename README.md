@@ -19,6 +19,7 @@ reference recording, then speak any text in that voice.
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
 - [x] Speaker verification (accept/reject a clip against a profile, EER-calibrated threshold)
 - [x] Voice morphing (blend two profiles into a new voice)
+- [x] Speaker identification (rank a clip against every library voice)
 
 ## Design
 
@@ -388,6 +389,24 @@ Verification is also available over the HTTP API
 `threshold`) and as a batch task
 (`{"type": "verify", "wav": "clip.wav"}` — a rejected clip fails
 the task, like a failed evaluation).
+
+### Speaker identification
+
+Verification asks "is this Alice?"; identification asks "who is
+this?" — the same embedding scored against every voice in the
+library, ranked closest first, and the closest voice is named
+only when it clears the threshold.
+
+```bash
+# Who is speaking in this clip?
+voice-studio identify recording.wav
+voice-studio identify recording.wav --top 1 --threshold 0.9
+```
+
+On the synthetic speakers an A clip ranks alice 0.996 over bob
+0.617 and is identified as alice; a B clip ranks bob 0.995. When
+no voice clears the threshold the clip is reported as an unknown
+speaker (exit 1) instead of guessing.
 
 ## Voice morphing
 

@@ -70,10 +70,17 @@ voice-studio clone bob.json base.wav --out cloned.wav
 python examples/clone_demo.py
 ```
 
-Cloning reshapes a base recording toward the reference voice in two
-steps: a phase-vocoder pitch shift moves the pitch to the model's
-mean F0 (clamped to a 0.5–2.0 ratio), then a spectral tilt moves the
-brightness toward the model's spectral centroid. A `VoiceModel` is
+Cloning reshapes a base recording toward the reference voice in three
+steps: a formant-preserving pitch shift moves the pitch to the
+model's mean F0 (clamped to a 0.5–2.0 ratio) — the harmonics move
+while the resonances stay where the source put them, via a cepstral
+envelope correction — then timbre matching reshapes the spectrum
+toward the model's average spectral shape, reconstructed from its
+MFCC means, and a spectral tilt moves the brightness toward the
+model's spectral centroid. Use `--no-formant-preservation` on the
+`clone` command for the plain phase-vocoder shift, which moves the
+formants with the pitch, and `--no-timbre-match` to skip the timbre
+reshaping. A `VoiceModel` is
 the clonable form of a profile — target pitch, brightness and timbre
 stats decoded from the embedding — and it round-trips through JSON
 without the audio. There is also a synthesis-side path
@@ -85,7 +92,7 @@ Measured on the synthetic speakers (clone A toward B, target 190 Hz):
 | Path | Pitch | Similarity to B |
 | --- | --- | --- |
 | Base utterance (A) | 111 Hz | 0.679 |
-| Waveform clone (`clone_voice`) | 189 Hz | 0.888 |
+| Waveform clone (`clone_voice`) | 190 Hz | 0.932 |
 | Synthesis clone (`clone_utterance`) | 177 Hz | 0.950 |
 
 Two things the build caught, worth knowing if you extend it: the
@@ -238,26 +245,26 @@ voice-studio eval
 voice-studio eval --report docs/eval-baseline.md
 ```
 
-Baseline (2026-11-28, `docs/eval-baseline.md`):
+Baseline (2026-11-29, `docs/eval-baseline.md`):
 
 | case | kind | similarity | pitch error | brightness error | overall | verdict |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| clone-a-as-b | clone | 0.914 | +0.05 st | -26.5% | 0.915 | excellent |
-| clone-b-as-a | clone | 0.679 | +0.59 st | -13.7% | 0.795 | good |
+| clone-a-as-b | clone | 0.945 | +0.03 st | -13.3% | 0.951 | excellent |
+| clone-b-as-a | clone | 0.860 | +0.53 st | -0.3% | 0.908 | excellent |
 | speak-b-statement | speak | 0.922 | -1.32 st | -29.6% | 0.861 | excellent |
 | speak-a-question | speak | 0.902 | +1.84 st | -49.6% | 0.800 | good |
 
-4/4 cases passed, mean similarity 0.854, mean pitch error 0.95
-semitones, mean overall 0.843. Two readings of the table are
-honest, not defects to hide: the B→A clone is the hard case
-(0.679 similarity against a 0.60 bar — a 0.5x pitch shift drags
-the formants down with the pitch and there is no formant
-preservation yet), and brightness errors run negative across the
-board (the model's centroid target includes pause noise from
-reference analysis, while the gated measurement excludes pauses;
-TTS vowels also use classic formants). The axis still catches
-relative regressions — a darker clone scores worse than a
-brighter one.
+4/4 cases passed, mean similarity 0.907, mean pitch error 0.93
+semitones, mean overall 0.880. Two readings of the table are
+honest, not defects to hide: the B→A clone is still the hardest
+case (0.860 similarity — the formant-preserving shift plus timbre
+matching lifted it from 0.679, where the plain vocoder dragged
+the formants down with the pitch), and brightness errors run
+negative on the TTS cases (the model's centroid target includes
+pause noise from reference analysis, while the gated measurement
+excludes pauses; TTS vowels also use classic formants). The axis
+still catches relative regressions — a darker clone scores worse
+than a brighter one.
 
 Run the eval demo:
 
@@ -273,10 +280,12 @@ python examples/eval_demo.py
   commercial voice-cloning services.
 - Voice cloning can be misused for impersonation. The studio is
   for the user's own voice and consented recordings only.
-- Downward pitch shifts clone worse than upward ones: the phase
-  vocoder moves formants with the pitch, so a B→A clone (0.5x)
-  reaches only 0.68 similarity where A→B (1.7x) reaches 0.91.
-  Formant-preserving shifting is future work.
+- Downward pitch shifts clone worse than upward ones: a B→A clone
+  (0.5x) reaches 0.86 similarity where A→B (1.7x) reaches 0.95.
+  Formant preservation plus timbre matching (both on by default)
+  closed most of the gap from 0.68, but the timbre reconstruction
+  is coarse — 12 cepstral coefficients, no energy or broad-tilt
+  term — so a downward clone still trails the upward one.
 
 ## License
 

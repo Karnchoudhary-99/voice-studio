@@ -101,6 +101,39 @@ def mfcc(
     return cepstra[:, 1:]
 
 
+def spectral_envelope(magnitudes: np.ndarray, lifter_cutoff: int = 30) -> np.ndarray:
+    """Smooth spectral envelope of each magnitude frame (cepstral liftering).
+
+    Takes log-magnitude spectra, keeps only the low-quefrency part of
+    the real cepstrum (the broad spectral shape — the formants) and
+    drops the high-quefrency detail (the individual harmonics), then
+    exponentiates back to a magnitude envelope. Input shape
+    ``(n_frames, n_bins)`` or ``(n_bins,)``; output matches the input
+    shape. The envelope of a flat spectrum is flat, and of a harmonic
+    stack it peaks near the formants instead of at every harmonic.
+    """
+    magnitudes = np.asarray(magnitudes, dtype=np.float64)
+    single = magnitudes.ndim == 1
+    if single:
+        magnitudes = magnitudes[None, :]
+    n_bins = magnitudes.shape[1]
+    n_fft = 2 * (n_bins - 1)
+    log_mag = np.log(np.maximum(magnitudes, 1e-10))
+    cepstrum = np.fft.irfft(log_mag, n=n_fft, axis=1)
+    cutoff = int(min(max(lifter_cutoff, 1), n_fft // 2))
+    lifter = np.zeros(n_fft, dtype=np.float64)
+    lifter[: cutoff + 1] = 1.0
+    # Raised-cosine taper over the next half-cutoff quefrencies so the
+    # lifter never cuts the cepstrum off abruptly (that would ring).
+    taper_len = max(1, cutoff // 2)
+    taper = 0.5 * (1.0 + np.cos(np.pi * np.arange(taper_len) / taper_len))
+    end = min(cutoff + 1 + taper_len, n_fft)
+    lifter[cutoff + 1 : end] = taper[: end - cutoff - 1]
+    smoothed = np.fft.rfft(cepstrum * lifter, n=n_fft, axis=1)
+    envelope = np.exp(smoothed.real)
+    return envelope[0] if single else envelope
+
+
 def spectral_centroid(frames: np.ndarray, sample_rate: int = 16000) -> np.ndarray:
     """Brightness per frame: magnitude-weighted mean frequency in Hz."""
     n_fft = 512

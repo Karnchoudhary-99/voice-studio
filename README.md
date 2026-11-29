@@ -16,6 +16,7 @@ reference recording, then speak any text in that voice.
 - [x] CLI + demo
 - [x] Multi-reference profiles (average several clips, denoise + level conditioning)
 - [x] HTTP API (JSON endpoints + `voice-studio serve`)
+- [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
 
 ## Design
 
@@ -238,6 +239,45 @@ Run the batch demo:
 
 ```bash
 python examples/library_batch_demo.py
+```
+
+### Batch jobs
+
+One job file runs a whole list of studio tasks in order — speak,
+clone, analyze, evaluate — and records each outcome. A failed task
+is reported and the batch carries on (unless `--stop-on-error` is
+given), so one bad clip does not lose the rest of the run.
+
+```bash
+voice-studio batch jobs.json --report report.md --result-json result.json
+```
+
+A job file (see `examples/batch-jobs.json`):
+
+```json
+{
+  "version": 1,
+  "out_dir": "batch-out",
+  "defaults": {"voice": "Alice"},
+  "jobs": [
+    {"type": "analyze", "wav": "samples/speaker-a-1.wav", "name": "Alice", "out": "alice.json"},
+    {"type": "speak", "text": "Welcome to Mars.", "out": "welcome.wav"},
+    {"type": "clone", "wav": "samples/speaker-a-2.wav", "out": "cloned.wav"},
+    {"type": "evaluate", "wav": "samples/speaker-a-1.wav", "out": "eval.md"}
+  ]
+}
+```
+
+Voices come from the library by name (`"voice"`) or a profile file
+(`"profile"`); a file-level `"defaults"` object supplies a voice for
+tasks that do not name one. Input paths are relative to the job
+file; output paths are relative to `out_dir` (or the job file's
+directory when it is not set). The Markdown report lists every task
+with its status and measurements; `--result-json` writes the same
+results as machine-readable JSON. Run the batch demo:
+
+```bash
+python examples/batch_demo.py
 ```
 
 ## Quality evaluation

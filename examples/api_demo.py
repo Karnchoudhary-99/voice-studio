@@ -2,8 +2,8 @@
 
 Every endpoint is exercised through the pure
 :class:`voice_studio.api.VoiceStudioApi` handler with synthetic
-voices: health, analyse, compare, clone, speak, evaluate, and the
-voice-library CRUD routes. The live-server tour with curl is
+voices: health, analyse, compare, clone, speak, evaluate, verify,
+and the voice-library CRUD routes. The live-server tour with curl is
 ``examples/api.sh`` (run it against ``voice-studio serve``).
 
 Usage: python examples/api_demo.py
@@ -93,6 +93,21 @@ def main() -> int:
             f"POST /v1/evaluate: {evaluation['summary']} — "
             f"{'passed' if evaluation['passed'] else 'failed'}"
         )
+
+        verified = _call(
+            api,
+            "POST",
+            "/v1/verify",
+            {"voice": "alice", "wav_base64": _wav_b64(SPEAKER_A, seed=4)},
+        )
+        print(f"POST /v1/verify: {verified['summary']}")
+        impostor = _call(
+            api,
+            "POST",
+            "/v1/verify",
+            {"voice": "alice", "wav_base64": _wav_b64(SPEAKER_B, seed=4)},
+        )
+        print(f"POST /v1/verify (impostor): {impostor['summary']}")
 
         _call(api, "DELETE", "/v1/voices/alice")
         print("DELETE /v1/voices/alice: removed")

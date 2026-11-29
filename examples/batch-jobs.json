@@ -1,1 +1,36 @@
-{"jobs":[{"name":"Alice","out":"alice.json","type":"analyze","wav":"samples/speaker-a-1.wav"},{"out":"welcome.wav","profile":"batch-out/alice.json","text":"Welcome to the Mars Sports League.","type":"speak"},{"out":"cloned.wav","profile":"batch-out/alice.json","type":"clone","wav":"samples/speaker-a-2.wav"},{"out":"eval.md","profile":"batch-out/alice.json","type":"evaluate","wav":"samples/speaker-a-1.wav"}],"out_dir":"batch-out","version":1}
+{
+  "jobs": [
+    {
+      "name": "Alice",
+      "out": "alice.json",
+      "type": "analyze",
+      "wav": "samples/speaker-a-1.wav"
+    },
+    {
+      "out": "welcome.wav",
+      "profile": "batch-out/alice.json",
+      "text": "Welcome to the Mars Sports League.",
+      "type": "speak"
+    },
+    {
+      "out": "cloned.wav",
+      "profile": "batch-out/alice.json",
+      "type": "clone",
+      "wav": "samples/speaker-a-2.wav"
+    },
+    {
+      "out": "eval.md",
+      "profile": "batch-out/alice.json",
+      "type": "evaluate",
+      "wav": "samples/speaker-a-1.wav"
+    },
+    {
+      "type": "verify",
+      "wav": "samples/speaker-a-2.wav",
+      "profile": "batch-out/alice.json",
+      "out": "verify.md"
+    }
+  ],
+  "out_dir": "batch-out",
+  "version": 1
+}

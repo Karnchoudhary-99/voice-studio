@@ -7,11 +7,14 @@ import pytest
 
 from voice_studio.audio import (
     AudioError,
+    condition_reference,
     frame_energy,
     frame_signal,
     load_wav,
     peak_normalize,
     resample,
+    rms_normalize,
+    spectral_gate_denoise,
     trim_silence,
 )
 
@@ -152,6 +155,75 @@ def test_trim_silence_keeps_speech():
     trimmed = trim_silence(padded, sr)
     # 1s speech + 100ms margin each side ~= 1.2s, well under the 2s input.
     assert 0.9 * sr <= len(trimmed) <= 1.4 * sr
+
+
+def test_rms_normalize_targets_rms_and_ignores_silence():
+    samples = np.full(1000, 0.2, dtype=np.float32)
+    normalized = rms_normalize(samples)
+    assert float(np.sqrt(np.mean(normalized.astype(np.float64) ** 2))) == pytest.approx(
+        0.1, rel=1e-3
+    )
+    silence = np.zeros(10, dtype=np.float32)
+    assert np.array_equal(rms_normalize(silence), silence)
+
+
+def test_rms_normalize_caps_peak():
+    samples = np.zeros(10000, dtype=np.float32)
+    samples[0] = 0.01  # tiny RMS, sharp peak: naive scaling would clip
+    normalized = rms_normalize(samples)
+    assert np.max(np.abs(normalized)) == pytest.approx(0.95)
+
+
+def _noise_plus_tone(seed=7):
+    rng = np.random.default_rng(seed)
+    sr = 16000
+    noise = rng.normal(0, 0.05, sr // 2).astype(np.float32)
+    t = np.arange(sr, dtype=np.float64) / sr
+    tone = (0.5 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+    tail = tone + rng.normal(0, 0.05, sr).astype(np.float32)
+    return np.concatenate([noise, tail]), sr
+
+
+def test_spectral_gate_denoise_reduces_noise_keeps_tone():
+    samples, sr = _noise_plus_tone()
+    denoised = spectral_gate_denoise(samples, sr)
+    assert len(denoised) == len(samples)
+    noise_before = float(np.sqrt(np.mean(samples[: sr // 2].astype(np.float64) ** 2)))
+    noise_after = float(np.sqrt(np.mean(denoised[: sr // 2].astype(np.float64) ** 2)))
+    assert noise_after < 0.6 * noise_before
+    tone_before = float(np.sqrt(np.mean(samples[sr // 2 :].astype(np.float64) ** 2)))
+    tone_after = float(np.sqrt(np.mean(denoised[sr // 2 :].astype(np.float64) ** 2)))
+    assert tone_after == pytest.approx(tone_before, rel=0.1)
+
+
+def test_spectral_gate_denoise_leaves_clean_tone_unchanged():
+    sr = 16000
+    t = np.arange(2 * sr, dtype=np.float64) / sr
+    tone = (0.5 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+    denoised = spectral_gate_denoise(tone, sr)
+    assert np.max(np.abs(denoised - tone)) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_spectral_gate_denoise_silence_and_short_input():
+    silence = np.zeros(16000, dtype=np.float32)
+    assert np.array_equal(spectral_gate_denoise(silence, 16000), silence)
+    short = np.array([0.1, -0.2, 0.3], dtype=np.float32)
+    assert np.array_equal(spectral_gate_denoise(short, 16000), short)
+
+
+def test_condition_reference_trims_and_levels():
+    sr = 16000
+    rng = np.random.default_rng(3)
+    speech = (0.4 * np.sin(2 * np.pi * 220.0 * np.arange(sr, dtype=np.float64) / sr)).astype(
+        np.float32
+    )
+    padded = np.concatenate(
+        [np.zeros(sr // 2), speech, rng.normal(0, 0.01, sr // 2).astype(np.float32)]
+    )
+    conditioned = condition_reference(padded, sr)
+    assert len(conditioned) < len(padded)
+    rms = float(np.sqrt(np.mean(conditioned.astype(np.float64) ** 2)))
+    assert rms == pytest.approx(0.1, rel=0.15)
 
 
 def test_trim_silence_all_silence_returns_empty():

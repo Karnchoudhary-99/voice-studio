@@ -95,6 +95,129 @@ def peak_normalize(samples: np.ndarray, peak: float = 0.9) -> np.ndarray:
     return (samples * (peak / max_amp)).astype(np.float32)
 
 
+def rms_normalize(samples: np.ndarray, target_rms: float = 0.1) -> np.ndarray:
+    """Scale so the RMS loudness equals ``target_rms`` (no-op on silence).
+
+    Unlike :func:`peak_normalize`, this matches *loudness* across clips,
+    so a quiet reference and a loud one contribute equally to an
+    averaged profile. A peak cap of 0.95 keeps a very quiet clip from
+    clipping when it is amplified up to the target.
+    """
+    if len(samples) == 0:
+        return samples.astype(np.float32, copy=True)
+    rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
+    if rms == 0.0:
+        return samples.astype(np.float32, copy=True)
+    scaled = samples.astype(np.float64) * (target_rms / rms)
+    peak = float(np.max(np.abs(scaled)))
+    if peak > 0.95:
+        scaled *= 0.95 / peak
+    return scaled.astype(np.float32)
+
+
+def _stft(samples: np.ndarray, n_fft: int = 512, hop: int = 128) -> np.ndarray:
+    """Short-time Fourier transform (Hann window, complex frames)."""
+    window = np.hanning(n_fft).astype(np.float64)
+    n_frames = 1 + max(0, len(samples) - n_fft) // hop
+    padded = np.concatenate(
+        [samples, np.zeros(max(0, n_frames * hop + n_fft - len(samples)), dtype=np.float64)]
+    )
+    indices = np.arange(n_fft)[None, :] + hop * np.arange(n_frames)[:, None]
+    frames = padded[indices] * window
+    return np.fft.rfft(frames, n=n_fft, axis=1)
+
+
+def _istft(frames: np.ndarray, n_fft: int = 512, hop: int = 128, length: int = 0) -> np.ndarray:
+    """Inverse STFT by overlap-add with squared-window normalisation."""
+    window = np.hanning(n_fft).astype(np.float64)
+    n_frames = len(frames)
+    out_len = (n_frames - 1) * hop + n_fft
+    signal = np.zeros(out_len, dtype=np.float64)
+    envelope = np.zeros(out_len, dtype=np.float64)
+    time_frames = np.fft.irfft(frames, n=n_fft, axis=1) * window
+    for i, frame in enumerate(time_frames):
+        start = i * hop
+        signal[start : start + n_fft] += frame
+        envelope[start : start + n_fft] += window**2
+    nonzero = envelope > 1e-8
+    signal[nonzero] /= envelope[nonzero]
+    if length and len(signal) < length:
+        signal = np.concatenate([signal, np.zeros(length - len(signal))])
+    return signal[:length] if length else signal
+
+
+def spectral_gate_denoise(
+    samples: np.ndarray,
+    sample_rate: int,
+    over_subtraction: float = 1.0,
+    floor: float = 0.5,
+) -> np.ndarray:
+    """Reduce steady background noise by spectral gating.
+
+    The noise spectrum is estimated from the quietest decile of
+    frames (pauses and room tone), as a per-bin median — robust if
+    a weak speech frame slips in. Each bin is then suppressed by
+    ``over_subtraction`` times the noise magnitude, down to a
+    ``floor`` fraction of its original magnitude, so speech is kept
+    and the noise floor drops.
+
+    The defaults are deliberately gentle (subtract once, keep at
+    least half of every bin): the speaker embedding is already
+    fairly noise-robust, and aggressive subtraction distorts the
+    spectral shape the embedding reads — measured on synthetic
+    voices, over-subtraction 2.0 with a 0.1 floor *lowered*
+    clean-vs-noisy similarity from 0.88 to 0.77, while 1.0/0.5
+    roughly halves steady noise and *raised* it to 0.94.
+
+    Recordings with no genuinely quiet passage (the quietest
+    decile is within 4 dB of the median frame) are returned
+    unchanged — with nothing to estimate the noise from, gating
+    would eat the signal itself. The signal is reflect-padded
+    before the transform so the Hann window's zero endpoints do
+    not blow up the first and last frames on reconstruction.
+    """
+    if len(samples) < 512:
+        return samples.astype(np.float32, copy=True)
+    n_fft = 512
+    padded = np.pad(samples.astype(np.float64), n_fft, mode="reflect")
+    frames = _stft(padded, n_fft=n_fft)
+    magnitudes = np.abs(frames)
+    energies = np.mean(magnitudes**2, axis=1)
+    if float(np.max(energies)) == 0.0:
+        return samples.astype(np.float32, copy=True)
+    n_noise = max(3, len(frames) // 10)
+    quiet_idx = np.argsort(energies)[:n_noise]
+    quiet_energy = float(np.mean(energies[quiet_idx]))
+    if quiet_energy > 0.4 * float(np.median(energies)):
+        return samples.astype(np.float32, copy=True)
+    # Median across quiet frames: robust if a weak speech frame slips in.
+    noise = np.median(magnitudes[quiet_idx], axis=0)
+    gain = np.maximum(magnitudes - over_subtraction * noise, floor * magnitudes)
+    gain = np.divide(gain, magnitudes, out=np.ones_like(magnitudes), where=magnitudes > 0)
+    cleaned = _istft(frames * gain, n_fft=n_fft, length=len(padded))
+    return cleaned[n_fft : n_fft + len(samples)].astype(np.float32)
+
+
+def condition_reference(
+    samples: np.ndarray,
+    sample_rate: int,
+    denoise: bool = True,
+    target_rms: float = 0.1,
+) -> np.ndarray:
+    """Prepare a reference clip for analysis: denoise, trim, level.
+
+    Denoising runs first so pauses and room tone can inform the
+    noise estimate; silence is then trimmed and the remaining
+    speech is RMS-normalised so clips recorded at different levels
+    contribute equally.
+    """
+    conditioned = spectral_gate_denoise(samples, sample_rate) if denoise else samples
+    trimmed = trim_silence(conditioned, sample_rate)
+    if len(trimmed) == 0:
+        return trimmed
+    return rms_normalize(trimmed, target_rms=target_rms)
+
+
 def frame_signal(
     samples: np.ndarray,
     sample_rate: int,

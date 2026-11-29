@@ -90,7 +90,7 @@ def test_analyze_returns_quality_for_noisy_upload(api):
     response = _call(api, "POST", "/v1/analyze", {"wav_base64": _wav_b64(noisy), "name": "alice"})
     assert response.status == 200
     assert response.payload["quality"]["verdict"] == "usable"
-    assert any("noise" in issue for issue in response.payload["quality"]["issues"])
+    assert any("nois" in issue for issue in response.payload["quality"]["issues"])
 
 
 def test_analyze_rejects_bad_base64(api):

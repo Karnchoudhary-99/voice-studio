@@ -38,6 +38,14 @@ pip install -e .
 voice-studio --help
 ```
 
+Or run the API server in a container (the voice library lives in
+a volume, so cloned voices survive restarts):
+
+```bash
+docker compose up --build
+curl http://127.0.0.1:8000/health
+```
+
 ## Reference analysis
 
 ```bash
@@ -487,7 +495,7 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 | GET | `/v1/voices/<name>` | one voice's full profile |
 | POST | `/v1/voices` | `{"profile": {...}, "tags": [...], "notes": "..."}` → 201, 409 on duplicate |
 | DELETE | `/v1/voices/<name>` | removes the voice |
-| POST | `/v1/analyze` | `{"wav_base64": "...", "name": "alice"}` → speaker profile |
+| POST | `/v1/analyze` | `{"wav_base64": "...", "name": "alice"}` → speaker profile + quality report |
 | POST | `/v1/compare` | `{"wav_a_base64": "...", "wav_b_base64": "..."}` → similarity + verdict |
 | POST | `/v1/clone` | `{"voice": "alice"` or `"profile": {...}`, `"wav_base64": "..."}` → cloned WAV + measurements |
 | POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements |

@@ -1,0 +1,19 @@
+# Voice Cloning Studio — run the HTTP API in a container.
+#
+#   docker compose up --build
+#   curl http://127.0.0.1:8000/health
+#
+# The voice library is stored in a named volume, so voices added
+# through the API survive container restarts. To start from a clean
+# library: docker compose down -v
+services:
+  voice-studio:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - voice-library:/home/app/.voice-studio
+    restart: unless-stopped
+
+volumes:
+  voice-library:

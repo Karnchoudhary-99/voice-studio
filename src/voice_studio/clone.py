@@ -23,7 +23,14 @@ import numpy as np
 from voice_studio.analyze import SpeakerProfile
 from voice_studio.audio import frame_signal, peak_normalize
 from voice_studio.embedding import SpeakerEmbedding
-from voice_studio.features import pitch_track, spectral_centroid, spectral_envelope
+from voice_studio.features import (
+    dct_matrix,
+    hz_to_mel,
+    mel_to_hz,
+    pitch_track,
+    spectral_centroid,
+    spectral_envelope,
+)
 from voice_studio.synth import SpeakerSpec, synthesize_utterance
 
 # The embedding vector layout is defined in embedding.py: entries
@@ -341,6 +348,68 @@ def spectral_tilt(samples: np.ndarray, sample_rate: int, target_centroid: float)
     return best
 
 
+# --- Timbre matching (move formants toward the target) ------------------
+
+# Formant preservation holds the *source's* resonances in place, but
+# the target speaker's formants sit somewhere else — that is why B->A
+# still trails A->B. The model's MFCC means carry the target's
+# average spectral shape, so it can be reconstructed (inverse DCT
+# back to log-mel, then interpolated onto the linear-frequency grid)
+# and the clone's envelope reshaped toward it. The reconstruction is
+# coarse — 12 cepstral coefficients, no energy coefficient (the
+# embedding drops it) and no broad tilt (coefficient 1 is dropped
+# too, the tilt stage owns brightness) — so the envelope is used
+# shape-only: it is normalised to unit geometric mean and each frame
+# is re-levelled to its own mean before the gain is computed.
+_N_MELS = 40
+_N_CEPSTRA = 14  # DCT coefficients 0..13; the model stores 2..13.
+
+
+def target_spectral_envelope(
+    model: VoiceModel, n_bins: int = _N_FFT // 2 + 1, sample_rate: int = 16000
+) -> np.ndarray:
+    """Reconstruct the model's average spectral envelope from its MFCCs.
+
+    Returns a shape-only envelope (unit geometric mean) over
+    ``n_bins`` linear-frequency bins. Raises ``ValueError`` for a
+    non-positive bin count.
+    """
+    if n_bins < 2:
+        raise ValueError(f"need at least 2 frequency bins, got {n_bins}")
+    dct = dct_matrix(_N_MELS, _N_CEPSTRA)
+    cepstra = np.zeros(_N_CEPSTRA, dtype=np.float64)
+    cepstra[2:] = model.mfcc_mean
+    log_mel = cepstra @ dct
+    mel_points = np.linspace(hz_to_mel(0.0), hz_to_mel(sample_rate / 2.0), _N_MELS + 2)
+    centres = mel_to_hz(mel_points[1 : _N_MELS + 1])
+    freqs = np.fft.rfftfreq(2 * (n_bins - 1), 1.0 / sample_rate)
+    log_envelope = np.interp(freqs, centres, log_mel)
+    envelope = np.exp(log_envelope)
+    return envelope / np.exp(np.mean(np.log(envelope)))
+
+
+def timbre_match(samples: np.ndarray, sample_rate: int, model: VoiceModel) -> np.ndarray:
+    """Reshape audio's spectral envelope toward the model's timbre.
+
+    Magnitude-only correction (phase untouched, so pitch and timing
+    are preserved): each frame's cepstral envelope is replaced by
+    the target envelope at the frame's own level, with the gain
+    clamped to [0.25, 4.0]. Raises ``ValueError`` for empty input.
+    """
+    if len(samples) == 0:
+        raise ValueError("cannot timbre-match empty audio")
+    spectrum = _stft(samples)
+    envelope = spectral_envelope(np.abs(spectrum))
+    target = target_spectral_envelope(model, spectrum.shape[1], sample_rate)
+    level = np.exp(np.mean(np.log(np.maximum(envelope, 1e-10)), axis=1, keepdims=True))
+    floor = 1e-3 * np.max(envelope, axis=1, keepdims=True)
+    gain = (target[None, :] * level) / np.maximum(envelope, floor)
+    gain = np.clip(gain, _ENVELOPE_GAIN_MIN, _ENVELOPE_GAIN_MAX)
+    corrected = np.abs(spectrum) * gain * np.exp(1j * np.angle(spectrum))
+    output = _istft(corrected)
+    return output[: len(samples)].astype(np.float32)
+
+
 # --- Cloning -----------------------------------------------------------
 
 MIN_PITCH_RATIO = 0.5
@@ -371,16 +440,19 @@ def clone_voice(
     sample_rate: int,
     model: VoiceModel,
     preserve_formants: bool = True,
+    match_timbre: bool = True,
 ) -> CloneResult:
     """Reshape a base recording toward ``model``'s voice.
 
-    Pitch-shifts the recording to the model's mean F0, tilts its
-    spectrum toward the model's brightness, and peak-normalises.
-    The pitch shift preserves the formants by default
+    Pitch-shifts the recording to the model's mean F0, reshapes its
+    spectral envelope toward the model's timbre, tilts its spectrum
+    toward the model's brightness, and peak-normalises. The pitch
+    shift preserves the formants by default
     (:func:`formant_preserving_pitch_shift`); pass
     ``preserve_formants=False`` for the plain phase-vocoder shift,
-    which moves the resonances with the pitch. Raises ``ValueError``
-    for empty input.
+    which moves the resonances with the pitch. Pass
+    ``match_timbre=False`` to skip the timbre reshaping.
+    Raises ``ValueError`` for empty input.
     """
     if len(samples) == 0:
         raise ValueError("cannot clone empty audio")
@@ -392,7 +464,8 @@ def clone_voice(
         shifted = formant_preserving_pitch_shift(samples, sample_rate, ratio)
     else:
         shifted = pitch_shift(samples, sample_rate, ratio)
-    tilted = spectral_tilt(shifted, sample_rate, model.centroid_mean)
+    matched = timbre_match(shifted, sample_rate, model) if match_timbre else shifted
+    tilted = spectral_tilt(matched, sample_rate, model.centroid_mean)
     output = peak_normalize(tilted)
     _, achieved_centroid = measure_voice(output, sample_rate)
     return CloneResult(

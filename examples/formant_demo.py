@@ -43,9 +43,13 @@ def main() -> int:
         base = synthesize_utterance(source, duration_s=3.0, seed=seed, sample_rate=SAMPLE_RATE)
         print(f"\n{source.name} -> {target.name} (ratio {model.mean_f0 / source.base_f0:.2f}):")
         _report("base            ", base, model)
-        preserved = clone_voice(base, SAMPLE_RATE, model, preserve_formants=True)
+        preserved = clone_voice(
+            base, SAMPLE_RATE, model, preserve_formants=True, match_timbre=False
+        )
         _report("formant-preserved", preserved.samples, model)
-        legacy = clone_voice(base, SAMPLE_RATE, model, preserve_formants=False)
+        default = clone_voice(base, SAMPLE_RATE, model)
+        _report("default (+timbre)", default.samples, model)
+        legacy = clone_voice(base, SAMPLE_RATE, model, preserve_formants=False, match_timbre=False)
         _report("legacy vocoder  ", legacy.samples, model)
     return 0
 

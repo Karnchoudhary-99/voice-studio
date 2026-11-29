@@ -14,6 +14,8 @@ from voice_studio.clone import (
     measure_voice,
     pitch_shift,
     spectral_tilt,
+    target_spectral_envelope,
+    timbre_match,
 )
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.features import pitch_track, spectral_envelope
@@ -259,3 +261,58 @@ def test_formant_preserving_shift_identity_and_errors() -> None:
         formant_preserving_pitch_shift(base, SAMPLE_RATE, -1.5)
     with pytest.raises(ValueError):
         formant_preserving_pitch_shift(np.array([], dtype=np.float32), SAMPLE_RATE, 1.5)
+
+
+# --- Timbre matching ------------------------------------------------------
+
+
+def test_target_spectral_envelope_matches_measured(model_a, model_b) -> None:
+    # The envelope reconstructed from a model's MFCC means is coarse
+    # (12 cepstral coefficients, no energy or tilt term), but it must
+    # still track the speaker's real average spectrum.
+    for spec, model in ((SPEAKER_A, model_a), (SPEAKER_B, model_b)):
+        reference = synthesize_utterance(spec, duration_s=3.0, seed=1, sample_rate=SAMPLE_RATE)
+        measured = _mean_log_envelope(reference)
+        reconstructed = np.log(target_spectral_envelope(model))
+        correlation = float(np.corrcoef(measured, reconstructed)[0, 1])
+        assert correlation > 0.4
+    with pytest.raises(ValueError):
+        target_spectral_envelope(model_a, n_bins=1)
+
+
+def test_timbre_match_preserves_pitch_and_length(model_b: VoiceModel) -> None:
+    base = synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=0, sample_rate=SAMPLE_RATE)
+    matched = timbre_match(base, SAMPLE_RATE, model_b)
+    assert len(matched) == len(base)
+    assert mean_f0(matched) == pytest.approx(mean_f0(base), rel=0.10)
+    with pytest.raises(ValueError):
+        timbre_match(np.array([], dtype=np.float32), SAMPLE_RATE, model_b)
+
+
+def test_timbre_match_improves_clone_similarity(model_a, model_b) -> None:
+    # Three seeds each way: timbre matching must lift the clone
+    # toward the target on average in both directions (the downward
+    # B->A shift gains the most, +0.06 on the mean).
+    for source, model in ((SPEAKER_B, model_a), (SPEAKER_A, model_b)):
+        plain, matched = [], []
+        for seed in range(3):
+            utterance = synthesize_utterance(source, duration_s=3.0, seed=seed)
+            plain.append(
+                cosine_similarity(
+                    embed_samples(
+                        clone_voice(utterance, SAMPLE_RATE, model, match_timbre=False).samples,
+                        SAMPLE_RATE,
+                    ),
+                    model.embedding,
+                )
+            )
+            matched.append(
+                cosine_similarity(
+                    embed_samples(
+                        clone_voice(utterance, SAMPLE_RATE, model).samples,
+                        SAMPLE_RATE,
+                    ),
+                    model.embedding,
+                )
+            )
+        assert float(np.mean(matched)) > float(np.mean(plain)) + 0.01

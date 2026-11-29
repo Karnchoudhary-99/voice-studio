@@ -72,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Use the plain phase-vocoder pitch shift (formants move with the pitch).",
     )
+    clone.add_argument(
+        "--no-timbre-match",
+        action="store_true",
+        help="Skip reshaping the spectrum toward the target voice's timbre.",
+    )
 
     speak = subparsers.add_parser(
         "speak", help="Speak text in a cloned voice (from a speaker profile)."
@@ -290,6 +295,7 @@ def _clone(args: argparse.Namespace) -> int:
             TARGET_SAMPLE_RATE,
             model,
             preserve_formants=not args.no_formant_preservation,
+            match_timbre=not args.no_timbre_match,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -417,3 +417,38 @@ def run_batch(
         if progress is not None:
             progress(result)
     return BatchResult(results=results, duration_s=time.monotonic() - started)
+
+
+# --- Reports ---------------------------------------------------------------
+
+
+def format_report(result: BatchResult) -> str:
+    """Render a batch run as a Markdown report."""
+    lines = [
+        "# Batch report",
+        "",
+        result.headline(),
+        "",
+        "| # | Type | Status | Summary |",
+        "|---|------|--------|---------|",
+    ]
+    for item in result.results:
+        summary = item.summary or item.error or "—"
+        out = f" → `{item.out}`" if item.out else ""
+        lines.append(f"| {item.index} | {item.kind} | {item.status} | {summary}{out} |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_report(result: BatchResult, path: str) -> str:
+    """Write the Markdown report to ``path``; return the path."""
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(format_report(result))
+    return path
+
+
+def write_result_json(result: BatchResult, path: str) -> str:
+    """Write the machine-readable result JSON to ``path``; return the path."""
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(result.to_dict(), handle, indent=2)
+    return path

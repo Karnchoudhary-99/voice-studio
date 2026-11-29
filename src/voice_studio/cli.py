@@ -12,15 +12,14 @@ from voice_studio.analyze import (
     describe,
 )
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
-from voice_studio.clone import VoiceModel, clone_voice, describe_model
-from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.batch import (
-    format_report,
     load_job_file,
     run_batch,
     write_report,
     write_result_json,
 )
+from voice_studio.clone import VoiceModel, clone_voice, describe_model
+from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import (
     CaseEvaluation,
     EvalCase,
@@ -435,9 +434,7 @@ def _batch(args: argparse.Namespace) -> int:
         status = "ok" if result.ok else result.status
         print(f"[{result.index}] {result.kind}: {status} — {result.summary or result.error}")
 
-    result = run_batch(
-        job, _library(args), stop_on_error=args.stop_on_error, progress=_progress
-    )
+    result = run_batch(job, _library(args), stop_on_error=args.stop_on_error, progress=_progress)
     print(result.headline())
     if args.report:
         write_report(result, args.report)

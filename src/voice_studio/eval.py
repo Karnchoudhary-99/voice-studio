@@ -25,11 +25,11 @@ Two measurement choices keep the scores honest. Brightness is
 measured on non-silent frames only: a silent frame reports a
 centroid of 0 Hz, and TTS output is full of word and sentence
 pauses, so an ungated mean would score the pauses instead of the
-voice. And gold-set cases carry their own similarity bar: the
-B->A waveform clone is a genuinely harder case (see the note on
-``GOLD_CASES``), so its bar is lower — a regression gate must
-still catch a drop below it, and the headline metrics report the
-raw numbers either way.
+voice. And the B->A waveform clone used to carry a lowered
+similarity bar (it scored 0.679 when the plain vocoder dragged
+the formants down); formant preservation plus timbre matching
+lifted it to 0.860, so every case now carries the default 0.80
+bar and the gate still catches a drop below it.
 """
 
 from __future__ import annotations
@@ -298,9 +298,9 @@ GOLD_CASES = [
     # Former hard case: B (205 Hz) -> A (120 Hz) is a 0.5x pitch shift,
     # and the plain phase vocoder dragged the formants down with the
     # pitch, so the clone scored 0.679 against a 0.60 bar. The
-    # formant-preserving pitch shift (clone.py) fixed the shift
-    # itself: the case now scores 0.801 and carries the default 0.80
-    # bar like every other case.
+    # formant-preserving pitch shift plus timbre matching (clone.py)
+    # fixed the shift itself: the case now scores 0.860 and carries
+    # the default 0.80 bar like every other case.
     EvalCase("clone-b-as-a", "clone", "speaker-b", "speaker-a"),
     EvalCase(
         "speak-b-statement",

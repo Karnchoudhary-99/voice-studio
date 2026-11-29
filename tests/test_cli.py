@@ -294,3 +294,53 @@ def test_cli_verify_needs_clip_or_profile(tmp_path, capsys):
     assert main(["verify"]) == 2
     profile = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
     assert main(["verify", profile]) == 2
+
+
+def test_cli_morph_saves_blend(tmp_path, capsys):
+    profile_a = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
+    profile_b = _profile_json(tmp_path, SPEAKER_B, 1, "bob")
+    saved = tmp_path / "blend.json"
+    assert main(["morph", profile_a, profile_b, "--weight", "0.5", "--save", str(saved)]) == 0
+    out = capsys.readouterr().out
+    assert "blend" in out
+    assert "Blended profile saved to" in out
+    data = json.loads(saved.read_text())
+    assert data["name"] == "alice-bob-blend"
+    assert len(data["embedding"]["vector"]) == 30
+
+
+def test_cli_morph_speaks_in_blended_voice(tmp_path, capsys):
+    profile_a = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
+    profile_b = _profile_json(tmp_path, SPEAKER_B, 1, "bob")
+    out_path = tmp_path / "blend.wav"
+    assert (
+        main(
+            [
+                "morph",
+                profile_a,
+                profile_b,
+                "--speak",
+                "Hello blended world.",
+                "--out",
+                str(out_path),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Spoken audio written to" in out
+    assert out_path.exists()
+
+
+def test_cli_morph_rejects_bad_weight(tmp_path, capsys):
+    profile_a = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
+    profile_b = _profile_json(tmp_path, SPEAKER_B, 1, "bob")
+    assert main(["morph", profile_a, profile_b, "--weight", "1.5"]) == 2
+    err = capsys.readouterr().err
+    assert "weight" in err
+
+
+def test_cli_morph_speak_needs_out(tmp_path, capsys):
+    profile_a = _profile_json(tmp_path, SPEAKER_A, 1, "alice")
+    profile_b = _profile_json(tmp_path, SPEAKER_B, 1, "bob")
+    assert main(["morph", profile_a, profile_b, "--speak", "Hello."]) == 2

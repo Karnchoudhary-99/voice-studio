@@ -257,3 +257,85 @@ def format_verification_report(report: VerificationReport) -> str:
             f"(EER {report.calibration.eer:.1%})."
         )
     return "\n".join(lines) + "\n"
+
+
+# --- Speaker identification --------------------------------------------
+
+
+@dataclass
+class IdentificationResult:
+    """A clip ranked against every known voice: who is it, if anyone?"""
+
+    ranked: list[tuple[str, float]]
+    threshold: float
+
+    @property
+    def best(self) -> tuple[str, float] | None:
+        """The closest voice and its similarity, or None when no voices."""
+        return self.ranked[0] if self.ranked else None
+
+    @property
+    def identified(self) -> bool:
+        """True when the closest voice clears the threshold."""
+        return self.best is not None and self.best[1] >= self.threshold
+
+    def describe(self) -> str:
+        if not self.ranked:
+            return "No known voices to identify against."
+        lines = ["Closest voices:"]
+        for name, similarity in self.ranked:
+            lines.append(f"  {name}: {similarity:.3f}")
+        if self.identified:
+            name, similarity = self.best  # type: ignore[misc]
+            lines.append(
+                f"Identified as {name!r} (similarity {similarity:.3f} "
+                f">= threshold {self.threshold:.2f})."
+            )
+        else:
+            lines.append(f"No voice clears the {self.threshold:.2f} threshold — unknown speaker.")
+        return "\n".join(lines)
+
+
+def identify_samples(
+    samples: np.ndarray,
+    sample_rate: int,
+    profiles: list[SpeakerProfile],
+    threshold: float = DEFAULT_VERIFY_THRESHOLD,
+    top_n: int = 3,
+) -> IdentificationResult:
+    """Rank ``profiles`` by similarity to raw audio.
+
+    Verification asks "is this Alice?"; identification asks "who is
+    this?" — the same embedding, scored against every known voice
+    instead of one claimed one. Raises ``ValueError`` for empty
+    audio, a threshold outside [0, 1], or a non-positive ``top_n``.
+    """
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"threshold must be in [0, 1], got {threshold}")
+    if top_n < 1:
+        raise ValueError(f"top_n must be at least 1, got {top_n}")
+    if len(samples) == 0:
+        raise ValueError("cannot identify empty audio")
+    embedding = embed_samples(samples, sample_rate)
+    ranked = sorted(
+        (
+            (profile.name, float(cosine_similarity(embedding, profile.embedding)))
+            for profile in profiles
+        ),
+        key=lambda item: item[1],
+        reverse=True,
+    )
+    return IdentificationResult(ranked=ranked[:top_n], threshold=threshold)
+
+
+def identify_file(
+    path: str,
+    profiles: list[SpeakerProfile],
+    threshold: float = DEFAULT_VERIFY_THRESHOLD,
+    top_n: int = 3,
+) -> IdentificationResult:
+    """Rank ``profiles`` by similarity to a WAV file."""
+    samples, sample_rate = load_wav(path)
+    if sample_rate != TARGET_SAMPLE_RATE:
+        samples = resample(samples, sample_rate, TARGET_SAMPLE_RATE)
+    return identify_samples(samples, TARGET_SAMPLE_RATE, profiles, threshold, top_n)

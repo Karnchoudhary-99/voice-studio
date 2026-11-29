@@ -10,12 +10,13 @@ from voice_studio.clone import (
     clamp_pitch_ratio,
     clone_utterance,
     clone_voice,
+    formant_preserving_pitch_shift,
     measure_voice,
     pitch_shift,
     spectral_tilt,
 )
 from voice_studio.embedding import cosine_similarity, embed_samples
-from voice_studio.features import pitch_track
+from voice_studio.features import pitch_track, spectral_envelope
 from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
 
 SAMPLE_RATE = 16000
@@ -180,3 +181,64 @@ def test_embed_samples_separates_speakers() -> None:
     embedding_b = embed_samples(utterance_b, SAMPLE_RATE)
     assert cosine_similarity(embedding_a, embedding_a) == pytest.approx(1.0)
     assert cosine_similarity(embedding_a, embedding_b) < 0.8
+
+
+# --- Formant-preserving pitch shift --------------------------------------
+
+
+# The formant check works on the whole spectral envelope, not on
+# single formant bands: a shifted formant can land on a harmonic of
+# the new pitch (e.g. a 900 Hz formant after a 200 -> 300 Hz shift is
+# the new 3rd harmonic), so band energies cannot tell the two shifts
+# apart. The mean log-envelope over voiced frames is the robust
+# measure: the preserved shift must stay closer to the source's
+# envelope — and to the source's embedding — than the legacy shift.
+def _mean_log_envelope(samples: np.ndarray) -> np.ndarray:
+    from voice_studio.clone import _stft  # test helper: STFT is private API
+
+    spectrum = _stft(samples)
+    envelope = spectral_envelope(np.abs(spectrum))
+    frame_energy = np.mean(np.abs(spectrum) ** 2, axis=1)
+    voiced = frame_energy > 0.01 * np.max(frame_energy)
+    mean_envelope = np.mean(envelope[voiced], axis=0)
+    return np.log(np.maximum(mean_envelope, 1e-10))
+
+
+def test_formant_preserving_shift_hits_pitch_target() -> None:
+    base = synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=0, sample_rate=SAMPLE_RATE)
+    shifted = formant_preserving_pitch_shift(
+        base, SAMPLE_RATE, SPEAKER_B.base_f0 / SPEAKER_A.base_f0
+    )
+    assert len(shifted) == len(base)
+    assert mean_f0(shifted) == pytest.approx(SPEAKER_B.base_f0, rel=0.10)
+
+
+def test_formant_preserving_shift_holds_formants() -> None:
+    for source, ratio in (
+        (SPEAKER_A, SPEAKER_B.base_f0 / SPEAKER_A.base_f0),
+        (SPEAKER_B, SPEAKER_A.base_f0 / SPEAKER_B.base_f0),
+    ):
+        base = synthesize_utterance(source, duration_s=3.0, seed=0, sample_rate=SAMPLE_RATE)
+        base_envelope = _mean_log_envelope(base)
+        base_embedding = embed_samples(base, SAMPLE_RATE)
+        preserved = formant_preserving_pitch_shift(base, SAMPLE_RATE, ratio)
+        legacy = pitch_shift(base, SAMPLE_RATE, ratio)
+        # The preserved shift keeps the source's resonance shape...
+        preserved_dist = float(np.mean(np.abs(_mean_log_envelope(preserved) - base_envelope)))
+        legacy_dist = float(np.mean(np.abs(_mean_log_envelope(legacy) - base_envelope)))
+        assert preserved_dist < 0.5 * legacy_dist
+        # ...and the source's timbre, where the legacy shift loses it.
+        preserved_sim = cosine_similarity(embed_samples(preserved, SAMPLE_RATE), base_embedding)
+        legacy_sim = cosine_similarity(embed_samples(legacy, SAMPLE_RATE), base_embedding)
+        assert preserved_sim > legacy_sim
+
+
+def test_formant_preserving_shift_identity_and_errors() -> None:
+    base = synthesize_utterance(SPEAKER_A, duration_s=1.0, seed=0, sample_rate=SAMPLE_RATE)
+    assert np.array_equal(formant_preserving_pitch_shift(base, SAMPLE_RATE, 1.0), base)
+    with pytest.raises(ValueError):
+        formant_preserving_pitch_shift(base, SAMPLE_RATE, 0.0)
+    with pytest.raises(ValueError):
+        formant_preserving_pitch_shift(base, SAMPLE_RATE, -1.5)
+    with pytest.raises(ValueError):
+        formant_preserving_pitch_shift(np.array([], dtype=np.float32), SAMPLE_RATE, 1.5)

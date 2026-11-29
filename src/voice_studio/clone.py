@@ -23,7 +23,7 @@ import numpy as np
 from voice_studio.analyze import SpeakerProfile
 from voice_studio.audio import frame_signal, peak_normalize
 from voice_studio.embedding import SpeakerEmbedding
-from voice_studio.features import pitch_track, spectral_centroid
+from voice_studio.features import pitch_track, spectral_centroid, spectral_envelope
 from voice_studio.synth import SpeakerSpec, synthesize_utterance
 
 # The embedding vector layout is defined in embedding.py: entries
@@ -224,6 +224,56 @@ def pitch_shift(samples: np.ndarray, sample_rate: int, ratio: float) -> np.ndarr
     # duration change cancels and the pitch change stays.
     positions = np.linspace(0, len(stretched) - 1, len(samples))
     return np.interp(positions, np.arange(len(stretched)), stretched).astype(np.float32)
+
+
+# --- Formant-preserving pitch shift -------------------------------------
+
+# The plain phase vocoder moves the whole spectrum with the pitch, so
+# the formants — the resonances that make a voice recognisable — move
+# too: a 0.5x shift drags a 1500 Hz formant down to 750 Hz and the
+# clone stops sounding like either speaker. The fix is an envelope
+# correction: after the plain shift, each frame's magnitude is
+# re-shaped by the ratio of the original frame's spectral envelope
+# to the shifted frame's, so the harmonics sit at the new pitch
+# while the resonance peaks stay where the source put them.
+# The gain is clamped so a spectral valley can never be boosted or
+# cut into an artifact.
+_ENVELOPE_GAIN_MIN = 0.25
+_ENVELOPE_GAIN_MAX = 4.0
+
+
+def formant_preserving_pitch_shift(
+    samples: np.ndarray, sample_rate: int, ratio: float
+) -> np.ndarray:
+    """Shift pitch by ``ratio`` while keeping the formants in place.
+
+    Same contract as :func:`pitch_shift` (duration preserved, raises
+    ``ValueError`` for non-positive ratios or empty input), but the
+    spectral envelope of the output matches the input's: the pitch
+    moves, the resonances do not.
+    """
+    if ratio <= 0:
+        raise ValueError(f"pitch-shift ratio must be positive, got {ratio}")
+    if len(samples) == 0:
+        raise ValueError("cannot pitch-shift empty audio")
+    if ratio == 1.0:
+        return samples.astype(np.float32, copy=True)
+    shifted = pitch_shift(samples, sample_rate, ratio)
+    original_spec = _stft(samples)
+    shifted_spec = _stft(shifted)
+    n_frames = min(len(original_spec), len(shifted_spec))
+    original_spec = original_spec[:n_frames]
+    shifted_spec = shifted_spec[:n_frames]
+    original_envelope = spectral_envelope(np.abs(original_spec))
+    shifted_envelope = spectral_envelope(np.abs(shifted_spec))
+    # Floor the denominator per frame so a near-empty spectral valley
+    # cannot produce an extreme gain.
+    floor = 1e-3 * np.max(shifted_envelope, axis=1, keepdims=True)
+    gain = original_envelope / np.maximum(shifted_envelope, floor)
+    gain = np.clip(gain, _ENVELOPE_GAIN_MIN, _ENVELOPE_GAIN_MAX)
+    corrected = np.abs(shifted_spec) * gain * np.exp(1j * np.angle(shifted_spec))
+    output = _istft(corrected)
+    return output[: len(samples)].astype(np.float32)
 
 
 # --- Spectral tilt (timbre matching) ----------------------------------

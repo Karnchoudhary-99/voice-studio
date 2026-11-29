@@ -40,6 +40,7 @@ from voice_studio.verify import (
     DEFAULT_VERIFY_THRESHOLD,
     evaluate_verification,
     format_verification_report,
+    identify_file,
     verify_file,
 )
 
@@ -178,6 +179,23 @@ def build_parser() -> argparse.ArgumentParser:
     morph.add_argument("--speak", help="Text to speak in the blended voice.")
     morph.add_argument("--out", help="Path for the spoken WAV output (with --speak).")
     morph.add_argument("--seed", type=int, default=0, help="Random seed for --speak (default 0).")
+
+    identify = subparsers.add_parser(
+        "identify", help="Rank a clip against every voice in the library."
+    )
+    identify.add_argument("wav", help="WAV file to identify.")
+    identify.add_argument(
+        "--top",
+        type=int,
+        default=3,
+        help="How many closest voices to show (default 3).",
+    )
+    identify.add_argument(
+        "--threshold",
+        type=float,
+        default=DEFAULT_VERIFY_THRESHOLD,
+        help=f"Identify only when the closest voice clears this (default {DEFAULT_VERIFY_THRESHOLD}).",
+    )
 
     serve_cmd = subparsers.add_parser(
         "serve", help="Serve the studio as a JSON HTTP API (default 127.0.0.1:8000)."
@@ -515,6 +533,26 @@ def _morph(args: argparse.Namespace) -> int:
     return 0
 
 
+def _identify(args: argparse.Namespace) -> int:
+    library = _library(args)
+    entries = library.list_voices()
+    if not entries:
+        print("error: the library is empty — analyse a reference clip first", file=sys.stderr)
+        return 2
+    try:
+        result = identify_file(
+            args.wav,
+            [entry.profile for entry in entries],
+            threshold=args.threshold,
+            top_n=args.top,
+        )
+    except (AudioError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(result.describe())
+    return 0 if result.identified else 1
+
+
 def _eval(args: argparse.Namespace) -> int:
     report = evaluate_gold_set()
     print(report.headline())
@@ -745,6 +783,8 @@ def main(argv=None) -> int:
         return _verify(args)
     if args.command == "morph":
         return _morph(args)
+    if args.command == "identify":
+        return _identify(args)
     if args.command == "serve":
         return _serve(args)
     if args.command == "batch":

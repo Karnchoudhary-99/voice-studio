@@ -33,6 +33,7 @@ from voice_studio.library import (
     default_library_dir,
     describe_entry,
 )
+from voice_studio.morph import morph_profiles
 from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
 from voice_studio.tts import speak
 from voice_studio.verify import (
@@ -162,6 +163,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Measure the EER threshold on the built-in synthetic speakers instead.",
     )
     verify.add_argument("--report", help="Write a Markdown calibration report to this path.")
+
+    morph = subparsers.add_parser("morph", help="Blend two speaker profiles into a new voice.")
+    morph.add_argument("profile_a", help="First speaker profile JSON.")
+    morph.add_argument("profile_b", help="Second speaker profile JSON.")
+    morph.add_argument(
+        "--weight",
+        type=float,
+        default=0.5,
+        help="Blend weight: 0.0 is entirely the first voice, 1.0 the second (default 0.5).",
+    )
+    morph.add_argument("--name", help="Name for the blended voice.")
+    morph.add_argument("--save", help="Write the blended profile JSON to this path.")
+    morph.add_argument("--speak", help="Text to speak in the blended voice.")
+    morph.add_argument("--out", help="Path for the spoken WAV output (with --speak).")
+    morph.add_argument("--seed", type=int, default=0, help="Random seed for --speak (default 0).")
 
     serve_cmd = subparsers.add_parser(
         "serve", help="Serve the studio as a JSON HTTP API (default 127.0.0.1:8000)."
@@ -466,6 +482,39 @@ def _verify(args: argparse.Namespace) -> int:
     return 0 if result.accepted else 1
 
 
+def _morph(args: argparse.Namespace) -> int:
+    try:
+        first = SpeakerProfile.load(args.profile_a)
+        second = SpeakerProfile.load(args.profile_b)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: cannot load profile: {exc}", file=sys.stderr)
+        return 2
+    try:
+        result = morph_profiles(first, second, args.weight, name=args.name)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(result.describe())
+    if args.save:
+        result.profile.save(args.save)
+        print(f"Blended profile saved to {args.save}")
+    if args.speak:
+        if not args.out:
+            print("error: --speak needs --out <path>", file=sys.stderr)
+            return 2
+        model = VoiceModel.from_profile(result.profile)
+        try:
+            spoken = speak(args.speak, model, seed=args.seed)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        write_wav(args.out, spoken.samples, TARGET_SAMPLE_RATE)
+        print(f"Speaking ({spoken.n_words} words, {spoken.duration_s:.1f}s): {spoken.text!r}")
+        print(f"Pitch: {spoken.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
+        print(f"Spoken audio written to {args.out}")
+    return 0
+
+
 def _eval(args: argparse.Namespace) -> int:
     report = evaluate_gold_set()
     print(report.headline())
@@ -694,6 +743,8 @@ def main(argv=None) -> int:
         return _eval(args)
     if args.command == "verify":
         return _verify(args)
+    if args.command == "morph":
+        return _morph(args)
     if args.command == "serve":
         return _serve(args)
     if args.command == "batch":

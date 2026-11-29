@@ -247,6 +247,7 @@ class VoiceStudioApi:
                 "profile": result.profile.to_dict(),
                 "n_frames": result.n_frames,
                 "summary": describe(result.profile),
+                "quality": (None if result.quality is None else result.quality.to_dict()),
             },
         )
 

@@ -34,6 +34,7 @@ from voice_studio.library import (
     describe_entry,
 )
 from voice_studio.morph import morph_profiles
+from voice_studio.quality import assess_file
 from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
 from voice_studio.tts import speak
 from voice_studio.verify import (
@@ -87,6 +88,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     compare.add_argument("wav_a", help="First WAV reference recording.")
     compare.add_argument("wav_b", help="Second WAV reference recording.")
+
+    quality = subparsers.add_parser(
+        "quality", help="Score a reference recording before cloning from it."
+    )
+    quality.add_argument("wav", help="WAV reference recording to assess.")
+    quality.add_argument("--json", action="store_true", help="Print the report as JSON.")
 
     clone = subparsers.add_parser(
         "clone", help="Clone a base recording toward a speaker profile's voice."
@@ -348,10 +355,47 @@ def _analyze(args: argparse.Namespace) -> int:
         profile.save(args.save)
         print(f"Profile saved to {args.save}")
     if args.json:
-        print(json.dumps(profile.to_dict(), indent=2))
+        data = profile.to_dict()
+        if result.quality is not None:
+            data["quality"] = result.quality.to_dict()
+        print(json.dumps(data, indent=2))
     else:
         print(describe(profile))
         print(f"Frames analysed: {result.n_frames}")
+        if result.quality is not None:
+            print(f"Reference quality: {result.quality.describe()}")
+            if result.quality.verdict in ("usable", "poor"):
+                for recommendation in result.quality.recommendations:
+                    print(f"  Tip: {recommendation}")
+    return 0
+
+
+def _quality(args: argparse.Namespace) -> int:
+    try:
+        quality = assess_file(args.wav)
+    except (AudioError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(quality.to_dict(), indent=2))
+    else:
+        print(f"Reference quality: {quality.verdict}")
+        print(
+            f"  Duration: {quality.duration_s:.1f}s "
+            f"({quality.voiced_duration_s:.1f}s of speech, {quality.voiced_fraction:.0%} voiced)"
+        )
+        if quality.snr_db is not None:
+            print(f"  SNR: {quality.snr_db:.0f} dB")
+        print(
+            f"  Level: RMS {quality.rms:.4f}, peak {quality.peak:.3f}, "
+            f"clipped {quality.clipping_fraction:.1%}"
+        )
+        if quality.pitch_spread_semitones is not None:
+            print(f"  Pitch spread: ±{quality.pitch_spread_semitones:.1f} semitones")
+        for issue in quality.issues:
+            print(f"  Issue: {issue}")
+        for recommendation in quality.recommendations:
+            print(f"  Tip: {recommendation}")
     return 0
 
 
@@ -769,6 +813,8 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "analyze":
         return _analyze(args)
+    if args.command == "quality":
+        return _quality(args)
     if args.command == "compare":
         return _compare(args)
     if args.command == "clone":

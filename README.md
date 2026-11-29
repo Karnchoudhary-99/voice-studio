@@ -15,6 +15,7 @@ reference recording, then speak any text in that voice.
 - [x] Quality evaluation (similarity scoring vs the reference)
 - [x] CLI + demo
 - [x] Multi-reference profiles (average several clips, denoise + level conditioning)
+- [x] HTTP API (JSON endpoints + `voice-studio serve`)
 
 ## Design
 
@@ -299,6 +300,47 @@ Run the eval demo:
 
 ```bash
 python examples/eval_demo.py
+```
+
+## HTTP API
+
+The whole studio is also a JSON HTTP API (stdlib `http.server`,
+no extra dependencies), so another process or a web page can drive
+it. Audio travels as base64-encoded WAV; profiles are the same JSON
+`analyze --save` writes.
+
+```bash
+# Serve on 127.0.0.1:8000 (binds localhost only by default).
+voice-studio serve
+voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
+```
+
+| Method | Path | Body / returns |
+| --- | --- | --- |
+| GET | `/health` | `{"status": "ok", "version": ...}` |
+| GET | `/v1/voices` | library list (name, tags, mean F0, …) |
+| GET | `/v1/voices/<name>` | one voice's full profile |
+| POST | `/v1/voices` | `{"profile": {...}, "tags": [...], "notes": "..."}` → 201, 409 on duplicate |
+| DELETE | `/v1/voices/<name>` | removes the voice |
+| POST | `/v1/analyze` | `{"wav_base64": "...", "name": "alice"}` → speaker profile |
+| POST | `/v1/compare` | `{"wav_a_base64": "...", "wav_b_base64": "..."}` → similarity + verdict |
+| POST | `/v1/clone` | `{"voice": "alice"` or `"profile": {...}`, `"wav_base64": "..."}` → cloned WAV + measurements |
+| POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements |
+| POST | `/v1/evaluate` | `{"voice": "alice", "wav_base64": "..."}` → the four evaluation axes |
+
+Errors are JSON too (`{"error": "..."}`) with 400 for bad input,
+404 for an unknown voice or route, and 409 for a duplicate voice.
+Bodies over 64 MB are rejected with 413. The routing is a pure
+function (`VoiceStudioApi.handle`) with no socket involved, so the
+full API is unit-tested without binding a port; the live server is
+exercised by the curl tour in `examples/api.sh`.
+
+```bash
+# In-process tour of every endpoint (no server needed):
+python examples/api_demo.py
+
+# Live curl tour (run against `voice-studio serve`):
+bash examples/api.sh
 ```
 
 ## Honest limitations

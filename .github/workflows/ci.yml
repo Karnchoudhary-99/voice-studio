@@ -24,3 +24,4 @@ jobs:
       - run: python examples/library_demo.py
       - run: python examples/library_batch_demo.py
       - run: python examples/eval_demo.py
+      - run: python examples/api_demo.py

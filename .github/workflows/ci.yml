@@ -28,3 +28,6 @@ jobs:
       - run: python examples/batch_demo.py
       - run: python examples/verify_demo.py
       - run: python examples/morph_demo.py
+      - run: python examples/multi_reference_demo.py
+      - run: python examples/formant_demo.py
+      - run: python examples/quality_demo.py

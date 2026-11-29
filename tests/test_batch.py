@@ -1,0 +1,294 @@
+"""Tests for batch processing: job loading, task runs, and CLI."""
+
+import json
+
+import pytest
+
+from voice_studio.analyze import analyze_reference
+from voice_studio.audio import load_wav, write_wav
+from voice_studio.batch import (
+    format_report,
+    load_job_file,
+    run_batch,
+    write_report,
+    write_result_json,
+)
+from voice_studio.cli import main
+from voice_studio.library import VoiceLibrary
+from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
+
+SR = 16000
+
+
+def _sample_wav(tmp_path, spec, seed, name):
+    path = tmp_path / name
+    samples = synthesize_utterance(spec, duration_s=3.0, seed=seed, sample_rate=SR)
+    write_wav(str(path), samples, SR)
+    return str(path)
+
+
+@pytest.fixture
+def library(tmp_path):
+    lib = VoiceLibrary(tmp_path / "library")
+    for spec, seed, name in [(SPEAKER_A, 1, "Alice"), (SPEAKER_B, 1, "Bob")]:
+        path = _sample_wav(tmp_path, spec, seed, f"{name.lower()}.wav")
+        lib.add(analyze_reference(path, name=name).profile)
+    return lib
+
+
+@pytest.fixture
+def base_wav(tmp_path):
+    return _sample_wav(tmp_path, SPEAKER_A, 2, "base.wav")
+
+
+def _write_jobs(tmp_path, jobs, **kwargs):
+    path = tmp_path / "jobs.json"
+    data = {"version": 1, "jobs": jobs}
+    data.update(kwargs)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+# --- Loader --------------------------------------------------------------
+
+
+def test_load_job_file_ok(tmp_path, base_wav):
+    path = _write_jobs(
+        tmp_path,
+        [
+            {"type": "speak", "text": "Hello.", "out": "hello.wav"},
+            {"type": "clone", "wav": base_wav, "out": "cloned.wav"},
+        ],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    job = load_job_file(path)
+    assert len(job.tasks) == 2
+    assert job.tasks[0].kind == "speak"
+    assert job.tasks[1].index == 1
+    assert job.defaults == {"voice": "Alice"}
+    assert job.out_dir == str(tmp_path / "out")
+    assert job.input_path("x.wav") == str(tmp_path / "x.wav")
+    assert job.output_path("hello.wav") == str(tmp_path / "out" / "hello.wav")
+
+
+def test_load_job_file_defaults_to_job_dir(tmp_path):
+    path = _write_jobs(tmp_path, [{"type": "speak", "text": "Hi.", "out": "hi.wav"}])
+    job = load_job_file(path)
+    assert job.output_path("hi.wav") == str(tmp_path / "hi.wav")
+    assert job.input_path("/abs/x.wav") == "/abs/x.wav"
+
+
+def test_load_job_file_rejects_unknown_type(tmp_path):
+    path = _write_jobs(tmp_path, [{"type": "dance", "out": "x.wav"}])
+    with pytest.raises(ValueError, match="job 0.*unknown type 'dance'"):
+        load_job_file(path)
+
+
+def test_load_job_file_rejects_missing_field(tmp_path):
+    path = _write_jobs(tmp_path, [{"type": "speak", "out": "x.wav"}])
+    with pytest.raises(ValueError, match="job 0 \\(speak\\).*missing.*text"):
+        load_job_file(path)
+
+
+def test_load_job_file_rejects_wrong_version(tmp_path):
+    path = _write_jobs(tmp_path, [{"type": "speak", "text": "Hi.", "out": "x.wav"}], version=2)
+    with pytest.raises(ValueError, match="unsupported job version 2"):
+        load_job_file(path)
+
+
+def test_load_job_file_rejects_empty_jobs(tmp_path):
+    path = _write_jobs(tmp_path, [])
+    with pytest.raises(ValueError, match="'jobs' must be a non-empty list"):
+        load_job_file(path)
+
+
+def test_load_job_file_rejects_non_object(tmp_path):
+    path = tmp_path / "jobs.json"
+    path.write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(TypeError, match="must be a JSON object"):
+        load_job_file(path)
+
+
+# --- Runner --------------------------------------------------------------
+
+
+def test_run_batch_speak(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hello, Mars.", "out": "hello.wav"}],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.n_ok == 1
+    out = tmp_path / "out" / "hello.wav"
+    assert out.exists()
+    samples, rate = load_wav(str(out))
+    assert rate == SR and len(samples) > SR
+    assert result.results[0].measurements["similarity"] > 0.8
+    assert "spoke 2 words" in result.results[0].summary
+
+
+def test_run_batch_clone(tmp_path, library):
+    # Same seed as the Alice profile, so the clone is near-identity
+    # and similarity stays high (a different seed's utterance of the
+    # same speaker only reaches ~0.70 after cloning).
+    base_wav = _sample_wav(tmp_path, SPEAKER_A, 1, "base.wav")
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "clone", "wav": base_wav, "out": "cloned.wav"}],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert (tmp_path / "out" / "cloned.wav").exists()
+    assert result.results[0].measurements["similarity"] > 0.8
+    assert "cloned toward 'Alice'" in result.results[0].summary
+
+
+def test_run_batch_analyze_single_and_multi(tmp_path, library, base_wav):
+    ref2 = _sample_wav(tmp_path, SPEAKER_A, 3, "ref2.wav")
+    path = _write_jobs(
+        tmp_path,
+        [
+            {"type": "analyze", "wav": base_wav, "name": "Solo", "out": "solo.json"},
+            {"type": "analyze", "wav": [base_wav, ref2], "name": "Duo", "out": "duo.json"},
+        ],
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    solo = json.loads((tmp_path / "out" / "solo.json").read_text())
+    duo = json.loads((tmp_path / "out" / "duo.json").read_text())
+    assert solo["name"] == "Solo" and solo["n_references"] == 1
+    assert duo["name"] == "Duo" and duo["n_references"] == 2
+
+
+def test_run_batch_evaluate(tmp_path, library, base_wav):
+    path = _write_jobs(
+        tmp_path,
+        [
+            {
+                "type": "evaluate",
+                "wav": base_wav,
+                "out": "eval.md",
+            }
+        ],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert (tmp_path / "out" / "eval.md").exists()
+    assert result.results[0].measurements["passed"] is True
+
+
+def test_run_batch_failure_continues_and_stop_on_error(tmp_path, library):
+    jobs = [
+        {"type": "speak", "voice": "Nobody", "text": "Hi.", "out": "a.wav"},
+        {"type": "speak", "text": "Hello.", "out": "b.wav"},
+    ]
+    path = _write_jobs(tmp_path, jobs, defaults={"voice": "Alice"}, out_dir="out")
+    result = run_batch(load_job_file(path), library)
+    assert not result.passed
+    assert result.n_failed == 1 and result.n_ok == 1
+    assert "not in the library" in result.results[0].error
+    assert (tmp_path / "out" / "b.wav").exists()
+
+    stopped = run_batch(load_job_file(path), library, stop_on_error=True)
+    assert stopped.n_failed == 1 and stopped.n_skipped == 1 and stopped.n_ok == 0
+
+
+def test_run_batch_task_without_voice_fails(tmp_path, library):
+    path = _write_jobs(tmp_path, [{"type": "speak", "text": "Hi.", "out": "a.wav"}])
+    result = run_batch(load_job_file(path), library)
+    assert result.n_failed == 1
+    assert "needs a voice" in result.results[0].error
+
+
+def test_run_batch_progress_callback(tmp_path, library):
+    seen = []
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hi.", "out": "a.wav"}],
+        defaults={"voice": "Alice"},
+    )
+    run_batch(load_job_file(path), library, progress=seen.append)
+    assert len(seen) == 1 and seen[0].ok
+
+
+# --- Reports -------------------------------------------------------------
+
+
+def test_batch_reports(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hi.", "out": "a.wav"}],
+        defaults={"voice": "Alice"},
+    )
+    result = run_batch(load_job_file(path), library)
+    text = format_report(result)
+    assert "# Batch report" in text
+    assert "1/1 tasks ok" in text
+    report = tmp_path / "report.md"
+    assert write_report(result, str(report)) == str(report)
+    assert "speak" in report.read_text()
+    data_path = tmp_path / "result.json"
+    write_result_json(result, str(data_path))
+    data = json.loads(data_path.read_text())
+    assert data["ok"] == 1 and data["tasks"][0]["status"] == "ok"
+
+
+# --- CLI -----------------------------------------------------------------
+
+
+def test_cli_batch_end_to_end(tmp_path, library, base_wav, capsys):
+    lib_dir = tmp_path / "library"
+    path = _write_jobs(
+        tmp_path,
+        [
+            {"type": "speak", "text": "Hello.", "out": "hello.wav"},
+            {"type": "clone", "wav": base_wav, "out": "cloned.wav"},
+        ],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    report = tmp_path / "report.md"
+    result_json = tmp_path / "result.json"
+    code = main(
+        [
+            "--library",
+            str(lib_dir),
+            "batch",
+            path,
+            "--report",
+            str(report),
+            "--result-json",
+            str(result_json),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Batch: 2/2 tasks ok" in out
+    assert "Report written to" in out
+    assert (tmp_path / "out" / "hello.wav").exists()
+    assert (tmp_path / "out" / "cloned.wav").exists()
+    assert json.loads(result_json.read_text())["ok"] == 2
+
+
+def test_cli_batch_missing_job_file(tmp_path, capsys):
+    assert main(["batch", str(tmp_path / "nope.json")]) == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_cli_batch_failed_task_exits_1(tmp_path, library, capsys):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "voice": "Nobody", "text": "Hi.", "out": "a.wav"}],
+    )
+    lib_dir = tmp_path / "library"
+    assert main(["--library", str(lib_dir), "batch", path]) == 1
+    assert "1 failed" in capsys.readouterr().out

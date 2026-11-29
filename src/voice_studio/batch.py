@@ -1,0 +1,458 @@
+"""Batch processing: run a whole job file of studio tasks in one go.
+
+A job file is JSON::
+
+    {
+      "version": 1,
+      "out_dir": "out",
+      "defaults": {"voice": "Alice"},
+      "jobs": [
+        {"type": "speak", "text": "Hello, Mars.", "out": "hello.wav"},
+        {"type": "speak", "voice": "Bob", "text": "Hi there.", "out": "bob.wav", "seed": 3},
+        {"type": "clone", "wav": "base.wav", "out": "cloned.wav"},
+        {"type": "analyze", "wav": ["ref.wav"], "name": "Carol", "out": "carol.json"},
+        {"type": "evaluate", "wav": "clip.wav", "out": "eval.md"}
+      ]
+    }
+
+Task types:
+
+- ``speak`` — speak ``text`` in a cloned voice; writes a WAV.
+- ``clone`` — reshape base recording ``wav`` toward a voice; writes a WAV.
+- ``analyze`` — analyse one or more reference clips into a profile; writes JSON.
+- ``evaluate`` — score a WAV against a voice; writes a Markdown report
+  only when ``out`` is given, the verdict is always recorded.
+
+Voices come from the library by name (``"voice"``) or from a profile
+file (``"profile"``); a file-level ``"defaults"`` object supplies a
+voice for tasks that do not name one. Output paths are relative to
+``out_dir`` when given, otherwise to the job file's directory; input
+paths are relative to the job file's directory. A failed task is
+recorded and the batch carries on unless ``stop_on_error`` is set.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass, field
+
+from voice_studio.analyze import SpeakerProfile, analyze_reference, analyze_references
+from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
+from voice_studio.clone import VoiceModel, clone_voice
+from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.eval import evaluate_file
+from voice_studio.library import VoiceLibrary
+from voice_studio.tts import speak
+
+JOB_FORMAT_VERSION = 1
+
+TASK_TYPES = ("speak", "clone", "analyze", "evaluate")
+
+# Required fields per task type, beyond "type" itself.
+_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
+    "speak": ("text",),
+    "clone": ("wav",),
+    "analyze": ("wav",),
+    "evaluate": ("wav",),
+}
+
+
+@dataclass
+class BatchTask:
+    """One validated task from a job file, with its source line number."""
+
+    index: int
+    kind: str
+    fields: dict
+
+    def get(self, key: str, default=None):
+        return self.fields.get(key, default)
+
+
+@dataclass
+class BatchJob:
+    """A loaded job file: defaults, tasks, and where paths resolve."""
+
+    tasks: list[BatchTask]
+    defaults: dict = field(default_factory=dict)
+    out_dir: str | None = None
+    source_path: str = ""
+
+    @property
+    def base_dir(self) -> str:
+        """Directory input paths are resolved against."""
+        return os.path.dirname(os.path.abspath(self.source_path)) if self.source_path else "."
+
+    def input_path(self, path: str) -> str:
+        """Resolve an input path relative to the job file's directory."""
+        return path if os.path.isabs(path) else os.path.join(self.base_dir, path)
+
+    def output_path(self, path: str) -> str:
+        """Resolve an output path relative to ``out_dir`` (or the job dir)."""
+        if os.path.isabs(path):
+            return path
+        root = self.out_dir or self.base_dir
+        return os.path.join(root, path)
+
+
+def _validate_task(raw: object, index: int) -> BatchTask:
+    if not isinstance(raw, dict):
+        raise TypeError(f"job {index}: each job must be an object, got {type(raw).__name__}")
+    kind = raw.get("type")
+    if kind not in TASK_TYPES:
+        raise ValueError(
+            f"job {index}: unknown type {kind!r} (expected one of {', '.join(TASK_TYPES)})"
+        )
+    missing = [name for name in _REQUIRED_FIELDS[kind] if name not in raw]
+    if missing:
+        raise ValueError(f"job {index} ({kind}): missing required field(s): {', '.join(missing)}")
+    if kind == "speak" and not isinstance(raw["text"], str):
+        raise ValueError(f"job {index} (speak): 'text' must be a string")
+    if kind == "analyze" and not isinstance(raw["wav"], (str, list)):
+        raise ValueError(f"job {index} (analyze): 'wav' must be a path or a list of paths")
+    return BatchTask(index=index, kind=kind, fields=dict(raw))
+
+
+def load_job_file(path: str) -> BatchJob:
+    """Load and validate a batch job file.
+
+    Raises ``ValueError`` for malformed JSON, a wrong ``version``, or
+    any task that fails validation (with its index in the message),
+    and ``OSError`` when the file cannot be read.
+    """
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict):
+        raise TypeError(f"{path}: job file must be a JSON object")
+    version = data.get("version", JOB_FORMAT_VERSION)
+    if version != JOB_FORMAT_VERSION:
+        raise ValueError(
+            f"{path}: unsupported job version {version!r} (expected {JOB_FORMAT_VERSION})"
+        )
+    raw_jobs = data.get("jobs")
+    if not isinstance(raw_jobs, list) or not raw_jobs:
+        raise ValueError(f"{path}: 'jobs' must be a non-empty list")
+    defaults = data.get("defaults") or {}
+    if not isinstance(defaults, dict):
+        raise TypeError(f"{path}: 'defaults' must be an object")
+    out_dir = data.get("out_dir")
+    if out_dir is not None and not isinstance(out_dir, str):
+        raise ValueError(f"{path}: 'out_dir' must be a string")
+    tasks = [_validate_task(raw, index) for index, raw in enumerate(raw_jobs)]
+    job = BatchJob(tasks=tasks, defaults=defaults, out_dir=out_dir, source_path=path)
+    if job.out_dir and not os.path.isabs(job.out_dir):
+        # A relative out_dir lives next to the job file, not the CWD.
+        job.out_dir = os.path.join(job.base_dir, job.out_dir)
+    return job
+
+
+# --- Results ---------------------------------------------------------------
+
+
+@dataclass
+class TaskResult:
+    """The outcome of one task: what it produced, or why it failed."""
+
+    index: int
+    kind: str
+    status: str  # "ok" | "failed" | "skipped"
+    summary: str = ""
+    out: str | None = None
+    measurements: dict = field(default_factory=dict)
+    error: str = ""
+    duration_s: float = 0.0
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+    def to_dict(self) -> dict:
+        return {
+            "index": self.index,
+            "type": self.kind,
+            "status": self.status,
+            "summary": self.summary,
+            "out": self.out,
+            "measurements": self.measurements,
+            "error": self.error,
+            "duration_s": round(self.duration_s, 3),
+        }
+
+
+@dataclass
+class BatchResult:
+    """The outcome of a whole batch run."""
+
+    results: list[TaskResult]
+    duration_s: float = 0.0
+
+    @property
+    def n_ok(self) -> int:
+        return sum(1 for result in self.results if result.status == "ok")
+
+    @property
+    def n_failed(self) -> int:
+        return sum(1 for result in self.results if result.status == "failed")
+
+    @property
+    def n_skipped(self) -> int:
+        return sum(1 for result in self.results if result.status == "skipped")
+
+    @property
+    def passed(self) -> bool:
+        return self.n_failed == 0 and self.n_skipped == 0
+
+    def headline(self) -> str:
+        return (
+            f"Batch: {self.n_ok}/{len(self.results)} tasks ok, "
+            f"{self.n_failed} failed, {self.n_skipped} skipped "
+            f"({self.duration_s:.1f}s)"
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "tasks": [result.to_dict() for result in self.results],
+            "ok": self.n_ok,
+            "failed": self.n_failed,
+            "skipped": self.n_skipped,
+            "duration_s": round(self.duration_s, 3),
+        }
+
+
+def _resolve_profile(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> SpeakerProfile:
+    """Resolve a task's voice: library name, profile file, or job default."""
+    voice = task.get("voice") or job.defaults.get("voice")
+    profile_path = task.get("profile") or job.defaults.get("profile")
+    if voice:
+        try:
+            return library.get(voice).profile
+        except KeyError as exc:
+            raise ValueError(f"voice {voice!r} is not in the library") from exc
+    if profile_path:
+        try:
+            return SpeakerProfile.load(job.input_path(profile_path))
+        except (OSError, ValueError, KeyError) as exc:
+            raise ValueError(f"cannot load profile {profile_path!r}: {exc}") from exc
+    raise ValueError("task needs a voice: give 'voice' (library name) or 'profile' (file)")
+
+
+def _run_analyze(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    del library  # analyze needs no voice, only reference clips.
+    out = task.get("out")
+    if not out:
+        raise ValueError("analyze task needs an 'out' path for the profile JSON")
+    wav = task.get("wav")
+    paths = [wav] if isinstance(wav, str) else list(wav)
+    resolved = [job.input_path(path) for path in paths]
+    denoise = task.get("denoise")
+    if len(resolved) == 1:
+        result = analyze_reference(resolved[0], name=task.get("name"), denoise=bool(denoise))
+    else:
+        result = analyze_references(resolved, name=task.get("name"), denoise=denoise is not False)
+    out_path = job.output_path(out)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    result.profile.save(out_path)
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=(
+            f"analysed {len(paths)} clip(s) into voice {result.profile.name!r} "
+            f"({result.profile.mean_f0:.0f} Hz, {result.n_frames} frames)"
+        ),
+        out=out_path,
+        measurements={
+            "n_references": result.profile.n_references,
+            "mean_f0": round(result.profile.mean_f0, 1),
+            "n_frames": result.n_frames,
+        },
+    )
+
+
+def _run_evaluate(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    from voice_studio.eval import CaseEvaluation, EvalCase, GoldSetReport, format_report
+
+    profile = _resolve_profile(task, job, library)
+    evaluation = evaluate_file(job.input_path(task.get("wav")), profile)
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        case = EvalCase("batch", task.get("wav"), profile.name, profile.name)
+        report = GoldSetReport([CaseEvaluation(case, evaluation)])
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(format_report(report))
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok" if evaluation.passed else "failed",
+        summary=(
+            f"evaluated {task.get('wav')!r} against {profile.name!r}: "
+            f"{evaluation.describe()} — {'passed' if evaluation.passed else 'failed'}"
+        ),
+        out=out_path,
+        measurements={
+            "similarity": round(evaluation.similarity, 3),
+            "pitch_error_semitones": round(evaluation.pitch_error_semitones, 2),
+            "overall_score": round(evaluation.overall_score, 3),
+            "verdict": evaluation.verdict,
+            "passed": evaluation.passed,
+        },
+        error="" if evaluation.passed else f"evaluation failed: {evaluation.describe()}",
+    )
+
+
+def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    profile = _resolve_profile(task, job, library)
+    out = task.get("out")
+    if not out:
+        raise ValueError("speak task needs an 'out' path for the WAV")
+    out_path = job.output_path(out)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    result = speak(
+        task.get("text"), VoiceModel.from_profile(profile), seed=int(task.get("seed", 0))
+    )
+    write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=(
+            f"spoke {result.n_words} words in {profile.name!r} "
+            f"({result.duration_s:.1f}s, similarity {result.similarity:.3f})"
+        ),
+        out=out_path,
+        measurements={
+            "words": result.n_words,
+            "duration_s": round(result.duration_s, 2),
+            "mean_f0": round(result.mean_f0, 1),
+            "similarity": round(result.similarity, 3),
+        },
+    )
+
+
+def _run_clone(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    profile = _resolve_profile(task, job, library)
+    out = task.get("out")
+    if not out:
+        raise ValueError("clone task needs an 'out' path for the WAV")
+    samples, sample_rate = load_wav(job.input_path(task.get("wav")))
+    if sample_rate != TARGET_SAMPLE_RATE:
+        samples = resample(samples, sample_rate, TARGET_SAMPLE_RATE)
+    model = VoiceModel.from_profile(profile)
+    result = clone_voice(
+        samples,
+        TARGET_SAMPLE_RATE,
+        model,
+        preserve_formants=not task.get("no_formant_preservation", False),
+        match_timbre=not task.get("no_timbre_match", False),
+    )
+    similarity = float(
+        cosine_similarity(embed_samples(result.samples, TARGET_SAMPLE_RATE), model.embedding)
+    )
+    out_path = job.output_path(out)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=(
+            f"cloned toward {profile.name!r}: "
+            f"{result.source_f0:.0f} Hz -> {result.target_f0:.0f} Hz, "
+            f"similarity {similarity:.3f}"
+        ),
+        out=out_path,
+        measurements={
+            "source_f0": round(result.source_f0, 1),
+            "target_f0": round(result.target_f0, 1),
+            "pitch_ratio": round(result.pitch_ratio, 2),
+            "similarity": round(similarity, 3),
+        },
+    )
+
+
+_RUNNERS = {
+    "speak": _run_speak,
+    "clone": _run_clone,
+    "analyze": _run_analyze,
+    "evaluate": _run_evaluate,
+}
+
+
+def run_batch(
+    job: BatchJob,
+    library: VoiceLibrary,
+    stop_on_error: bool = False,
+    progress=None,
+) -> BatchResult:
+    """Run every task in ``job`` in order, recording each outcome.
+
+    A task that raises is recorded as ``failed`` (with the error) and
+    the batch carries on, unless ``stop_on_error`` is set — then the
+    remaining tasks are recorded as ``skipped``. ``progress`` is an
+    optional callable called with each finished :class:`TaskResult`.
+    """
+    started = time.monotonic()
+    results: list[TaskResult] = []
+    stopped = False
+    for task in job.tasks:
+        if stopped:
+            results.append(TaskResult(index=task.index, kind=task.kind, status="skipped"))
+            continue
+        task_started = time.monotonic()
+        try:
+            result = _RUNNERS[task.kind](task, job, library)
+            result.duration_s = time.monotonic() - task_started
+        except (AudioError, ValueError, OSError) as exc:
+            result = TaskResult(
+                index=task.index,
+                kind=task.kind,
+                status="failed",
+                summary=f"{task.kind} failed: {exc}",
+                error=str(exc),
+                duration_s=time.monotonic() - task_started,
+            )
+            if stop_on_error:
+                stopped = True
+        results.append(result)
+        if progress is not None:
+            progress(result)
+    return BatchResult(results=results, duration_s=time.monotonic() - started)
+
+
+# --- Reports ---------------------------------------------------------------
+
+
+def format_report(result: BatchResult) -> str:
+    """Render a batch run as a Markdown report."""
+    lines = [
+        "# Batch report",
+        "",
+        result.headline(),
+        "",
+        "| # | Type | Status | Summary |",
+        "|---|------|--------|---------|",
+    ]
+    for item in result.results:
+        summary = item.summary or item.error or "—"
+        out = f" → `{item.out}`" if item.out else ""
+        lines.append(f"| {item.index} | {item.kind} | {item.status} | {summary}{out} |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_report(result: BatchResult, path: str) -> str:
+    """Write the Markdown report to ``path``; return the path."""
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(format_report(result))
+    return path
+
+
+def write_result_json(result: BatchResult, path: str) -> str:
+    """Write the machine-readable result JSON to ``path``; return the path."""
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(result.to_dict(), handle, indent=2)
+    return path

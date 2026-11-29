@@ -141,7 +141,11 @@ def load_job_file(path: str) -> BatchJob:
     if out_dir is not None and not isinstance(out_dir, str):
         raise ValueError(f"{path}: 'out_dir' must be a string")
     tasks = [_validate_task(raw, index) for index, raw in enumerate(raw_jobs)]
-    return BatchJob(tasks=tasks, defaults=defaults, out_dir=out_dir, source_path=path)
+    job = BatchJob(tasks=tasks, defaults=defaults, out_dir=out_dir, source_path=path)
+    if job.out_dir and not os.path.isabs(job.out_dir):
+        # A relative out_dir lives next to the job file, not the CWD.
+        job.out_dir = os.path.join(job.base_dir, job.out_dir)
+    return job
 
 
 # --- Results ---------------------------------------------------------------

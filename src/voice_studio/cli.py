@@ -35,6 +35,12 @@ from voice_studio.library import (
 )
 from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
 from voice_studio.tts import speak
+from voice_studio.verify import (
+    DEFAULT_VERIFY_THRESHOLD,
+    evaluate_verification,
+    format_verification_report,
+    verify_file,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -129,6 +135,33 @@ def build_parser() -> argparse.ArgumentParser:
         "eval", help="Run the gold-set quality evaluation (exit 1 if any case fails)."
     )
     eval_cmd.add_argument("--report", help="Write a Markdown report to this path.")
+
+    verify = subparsers.add_parser(
+        "verify", help="Check a clip against a speaker profile (accept/reject)."
+    )
+    verify.add_argument(
+        "profile",
+        nargs="?",
+        help="Speaker profile JSON (from `analyze --save`), or omit with --voice.",
+    )
+    verify.add_argument(
+        "wav",
+        nargs="?",
+        help="WAV file to verify against the profile (not needed with --calibrate).",
+    )
+    verify.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
+    verify.add_argument(
+        "--threshold",
+        type=float,
+        default=DEFAULT_VERIFY_THRESHOLD,
+        help=f"Accept when similarity >= threshold (default {DEFAULT_VERIFY_THRESHOLD}).",
+    )
+    verify.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="Measure the EER threshold on the built-in synthetic speakers instead.",
+    )
+    verify.add_argument("--report", help="Write a Markdown calibration report to this path.")
 
     serve_cmd = subparsers.add_parser(
         "serve", help="Serve the studio as a JSON HTTP API (default 127.0.0.1:8000)."
@@ -408,6 +441,31 @@ def _evaluate(args: argparse.Namespace) -> int:
     return 0 if evaluation.passed else 1
 
 
+def _verify(args: argparse.Namespace) -> int:
+    if args.calibrate:
+        report = evaluate_verification()
+        print(report.headline())
+        if args.report:
+            with open(args.report, "w", encoding="utf-8") as handle:
+                handle.write(format_verification_report(report))
+            print(f"Report written to {args.report}")
+        return 0
+    profile = _profile_from_args(args)
+    if profile is None:
+        return 2
+    if not args.wav:
+        print("error: give a WAV file to verify", file=sys.stderr)
+        return 2
+    try:
+        result = verify_file(args.wav, profile, threshold=args.threshold)
+    except (AudioError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(describe(profile))
+    print(result.describe())
+    return 0 if result.accepted else 1
+
+
 def _eval(args: argparse.Namespace) -> int:
     report = evaluate_gold_set()
     print(report.headline())
@@ -634,6 +692,8 @@ def main(argv=None) -> int:
         return _evaluate(args)
     if args.command == "eval":
         return _eval(args)
+    if args.command == "verify":
+        return _verify(args)
     if args.command == "serve":
         return _serve(args)
     if args.command == "batch":

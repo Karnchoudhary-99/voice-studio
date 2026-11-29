@@ -17,6 +17,7 @@ reference recording, then speak any text in that voice.
 - [x] Multi-reference profiles (average several clips, denoise + level conditioning)
 - [x] HTTP API (JSON endpoints + `voice-studio serve`)
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
+- [x] Speaker verification (accept/reject a clip against a profile, EER-calibrated threshold)
 
 ## Design
 
@@ -340,6 +341,44 @@ Run the eval demo:
 
 ```bash
 python examples/eval_demo.py
+```
+
+## Speaker verification
+
+Cloning a voice is only half the story — a studio that hands out
+cloned voices also needs to check them. Verification asks whether
+a test clip matches the speaker profile it claims to be, on the
+same cosine similarity the analysis stage measures, and answers
+accept or reject against a threshold.
+
+```bash
+# Accept when the clip matches alice's voice (exit 0), reject otherwise (exit 1).
+voice-studio verify alice.json recording.wav
+voice-studio verify alice.json recording.wav --threshold 0.9
+
+# Same check against a voice in the library.
+voice-studio verify --voice alice recording.wav
+
+# Measure the threshold instead of verifying a clip: the EER point
+# where false accepts and false rejects cross on the synthetic speakers.
+voice-studio verify --calibrate
+voice-studio verify --calibrate --report docs/verification-baseline.md
+```
+
+Baseline (2026-11-29, `docs/verification-baseline.md`): 10 genuine
+pairs (same speaker, different recordings) score 0.990–0.999, 10
+impostor pairs (the other speaker) score 0.620–0.704, so the two
+bands do not overlap at all — the equal error rate is 0.0% at a
+threshold of 0.847, and the 0.85 default sits in the empty band
+between them. That is a synthetic-speaker measurement, not a claim
+about real voices: two speakers that sound alike in real life
+would narrow the gap, and the threshold should be re-calibrated
+on real recordings before it guards anything that matters.
+
+Run the verification demo:
+
+```bash
+python examples/verify_demo.py
 ```
 
 ## HTTP API

@@ -67,6 +67,11 @@ def build_parser() -> argparse.ArgumentParser:
     clone.add_argument("wav", help="Base WAV recording to reshape into the cloned voice.")
     clone.add_argument("--out", required=True, help="Path for the cloned WAV output.")
     clone.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
+    clone.add_argument(
+        "--no-formant-preservation",
+        action="store_true",
+        help="Use the plain phase-vocoder pitch shift (formants move with the pitch).",
+    )
 
     speak = subparsers.add_parser(
         "speak", help="Speak text in a cloned voice (from a speaker profile)."
@@ -280,7 +285,12 @@ def _clone(args: argparse.Namespace) -> int:
         samples = resample(samples, sample_rate, TARGET_SAMPLE_RATE)
     model = VoiceModel.from_profile(profile)
     try:
-        result = clone_voice(samples, TARGET_SAMPLE_RATE, model)
+        result = clone_voice(
+            samples,
+            TARGET_SAMPLE_RATE,
+            model,
+            preserve_formants=not args.no_formant_preservation,
+        )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

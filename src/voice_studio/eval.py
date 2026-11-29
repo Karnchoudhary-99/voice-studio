@@ -295,12 +295,13 @@ class EvalCase:
 
 GOLD_CASES = [
     EvalCase("clone-a-as-b", "clone", "speaker-a", "speaker-b"),
-    # Hard case: B (205 Hz) -> A (120 Hz) is a 0.5x pitch shift, and
-    # the phase vocoder drags the formants down with the pitch —
-    # there is no formant preservation yet, so the MFCC pattern
-    # lands further from the target (measured 0.67). Bar 0.60 still
-    # catches a regression; fixing the shift itself is future work.
-    EvalCase("clone-b-as-a", "clone", "speaker-b", "speaker-a", min_similarity=0.60),
+    # Former hard case: B (205 Hz) -> A (120 Hz) is a 0.5x pitch shift,
+    # and the plain phase vocoder dragged the formants down with the
+    # pitch, so the clone scored 0.679 against a 0.60 bar. The
+    # formant-preserving pitch shift (clone.py) fixed the shift
+    # itself: the case now scores 0.801 and carries the default 0.80
+    # bar like every other case.
+    EvalCase("clone-b-as-a", "clone", "speaker-b", "speaker-a"),
     EvalCase(
         "speak-b-statement",
         "speak",

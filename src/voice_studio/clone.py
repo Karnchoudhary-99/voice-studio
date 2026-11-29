@@ -366,18 +366,32 @@ class CloneResult:
     achieved_centroid: float
 
 
-def clone_voice(samples: np.ndarray, sample_rate: int, model: VoiceModel) -> CloneResult:
+def clone_voice(
+    samples: np.ndarray,
+    sample_rate: int,
+    model: VoiceModel,
+    preserve_formants: bool = True,
+) -> CloneResult:
     """Reshape a base recording toward ``model``'s voice.
 
     Pitch-shifts the recording to the model's mean F0, tilts its
     spectrum toward the model's brightness, and peak-normalises.
-    Raises ``ValueError`` for empty input.
+    The pitch shift preserves the formants by default
+    (:func:`formant_preserving_pitch_shift`); pass
+    ``preserve_formants=False`` for the plain phase-vocoder shift,
+    which moves the resonances with the pitch. Raises ``ValueError``
+    for empty input.
     """
     if len(samples) == 0:
         raise ValueError("cannot clone empty audio")
     source_f0, source_centroid = measure_voice(samples, sample_rate)
     ratio = 1.0 if source_f0 <= 0 else clamp_pitch_ratio(model.mean_f0 / source_f0)
-    shifted = pitch_shift(samples, sample_rate, ratio) if ratio != 1.0 else samples.copy()
+    if ratio == 1.0:
+        shifted = samples.copy()
+    elif preserve_formants:
+        shifted = formant_preserving_pitch_shift(samples, sample_rate, ratio)
+    else:
+        shifted = pitch_shift(samples, sample_rate, ratio)
     tilted = spectral_tilt(shifted, sample_rate, model.centroid_mean)
     output = peak_normalize(tilted)
     _, achieved_centroid = measure_voice(output, sample_rate)

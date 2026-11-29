@@ -239,13 +239,15 @@ def test_gold_set_all_pass() -> None:
     assert "4/4 cases passed" in report.headline()
 
 
-def test_gold_set_hard_case_has_lower_bar() -> None:
-    """The B->A clone is a documented hard case: below the default
-    0.80 bar, but above its own 0.60 bar, so it still gates regressions."""
+def test_gold_set_hard_case_now_meets_default_bar() -> None:
+    """The B->A clone used to need a lowered 0.60 bar (it scored 0.679
+    when the plain vocoder dragged the formants down). Formant
+    preservation fixed the shift, so the case now meets the default
+    0.80 bar like every other case."""
     report = evaluate_gold_set(seed=0)
     hard = next(item for item in report.cases if item.case.name == "clone-b-as-a")
-    assert hard.case.min_similarity == pytest.approx(0.60)
-    assert hard.evaluation.similarity < 0.80
+    assert hard.case.min_similarity == pytest.approx(0.80)
+    assert hard.evaluation.similarity >= 0.80
     assert hard.evaluation.passed
 
 

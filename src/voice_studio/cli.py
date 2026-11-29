@@ -5,7 +5,12 @@ import json
 import sys
 
 from voice_studio import __version__
-from voice_studio.analyze import SpeakerProfile, analyze_reference, describe
+from voice_studio.analyze import (
+    SpeakerProfile,
+    analyze_reference,
+    analyze_references,
+    describe,
+)
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
@@ -45,10 +50,22 @@ def build_parser() -> argparse.ArgumentParser:
     analyze = subparsers.add_parser(
         "analyze", help="Analyse a reference clip into a speaker profile."
     )
-    analyze.add_argument("wav", help="Path to a WAV reference recording.")
+    analyze.add_argument(
+        "wav",
+        nargs="+",
+        help="Path to a WAV reference recording (give several clips of the "
+        "same voice to average them into one steadier profile).",
+    )
     analyze.add_argument("--name", help="Name for the cloned voice (defaults to the file name).")
     analyze.add_argument("--json", action="store_true", help="Print the full profile as JSON.")
     analyze.add_argument("--save", help="Write the profile JSON to this path.")
+    analyze.add_argument(
+        "--denoise",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Gate out steady background noise before analysis "
+        "(default: on for several clips, off for one).",
+    )
 
     compare = subparsers.add_parser(
         "compare", help="Compare two reference clips by voice similarity."
@@ -221,7 +238,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _analyze(args: argparse.Namespace) -> int:
     try:
-        result = analyze_reference(args.wav, name=args.name)
+        if len(args.wav) == 1:
+            result = analyze_reference(args.wav[0], name=args.name, denoise=bool(args.denoise))
+        else:
+            result = analyze_references(args.wav, name=args.name, denoise=args.denoise is not False)
     except (AudioError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

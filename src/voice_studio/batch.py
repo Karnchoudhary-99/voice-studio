@@ -99,7 +99,7 @@ class BatchJob:
 
 def _validate_task(raw: object, index: int) -> BatchTask:
     if not isinstance(raw, dict):
-        raise ValueError(f"job {index}: each job must be an object, got {type(raw).__name__}")
+        raise TypeError(f"job {index}: each job must be an object, got {type(raw).__name__}")
     kind = raw.get("type")
     if kind not in TASK_TYPES:
         raise ValueError(
@@ -125,7 +125,7 @@ def load_job_file(path: str) -> BatchJob:
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
     if not isinstance(data, dict):
-        raise ValueError(f"{path}: job file must be a JSON object")
+        raise TypeError(f"{path}: job file must be a JSON object")
     version = data.get("version", JOB_FORMAT_VERSION)
     if version != JOB_FORMAT_VERSION:
         raise ValueError(
@@ -136,7 +136,7 @@ def load_job_file(path: str) -> BatchJob:
         raise ValueError(f"{path}: 'jobs' must be a non-empty list")
     defaults = data.get("defaults") or {}
     if not isinstance(defaults, dict):
-        raise ValueError(f"{path}: 'defaults' must be an object")
+        raise TypeError(f"{path}: 'defaults' must be an object")
     out_dir = data.get("out_dir")
     if out_dir is not None and not isinstance(out_dir, str):
         raise ValueError(f"{path}: 'out_dir' must be a string")
@@ -234,6 +234,72 @@ def _resolve_profile(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> S
     raise ValueError("task needs a voice: give 'voice' (library name) or 'profile' (file)")
 
 
+def _run_analyze(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    del library  # analyze needs no voice, only reference clips.
+    out = task.get("out")
+    if not out:
+        raise ValueError("analyze task needs an 'out' path for the profile JSON")
+    wav = task.get("wav")
+    paths = [wav] if isinstance(wav, str) else list(wav)
+    resolved = [job.input_path(path) for path in paths]
+    denoise = task.get("denoise")
+    if len(resolved) == 1:
+        result = analyze_reference(resolved[0], name=task.get("name"), denoise=bool(denoise))
+    else:
+        result = analyze_references(resolved, name=task.get("name"), denoise=denoise is not False)
+    out_path = job.output_path(out)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    result.profile.save(out_path)
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=(
+            f"analysed {len(paths)} clip(s) into voice {result.profile.name!r} "
+            f"({result.profile.mean_f0:.0f} Hz, {result.n_frames} frames)"
+        ),
+        out=out_path,
+        measurements={
+            "n_references": result.profile.n_references,
+            "mean_f0": round(result.profile.mean_f0, 1),
+            "n_frames": result.n_frames,
+        },
+    )
+
+
+def _run_evaluate(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    from voice_studio.eval import CaseEvaluation, EvalCase, GoldSetReport, format_report
+
+    profile = _resolve_profile(task, job, library)
+    evaluation = evaluate_file(job.input_path(task.get("wav")), profile)
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        case = EvalCase("batch", task.get("wav"), profile.name, profile.name)
+        report = GoldSetReport([CaseEvaluation(case, evaluation)])
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(format_report(report))
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok" if evaluation.passed else "failed",
+        summary=(
+            f"evaluated {task.get('wav')!r} against {profile.name!r}: "
+            f"{evaluation.describe()} — {'passed' if evaluation.passed else 'failed'}"
+        ),
+        out=out_path,
+        measurements={
+            "similarity": round(evaluation.similarity, 3),
+            "pitch_error_semitones": round(evaluation.pitch_error_semitones, 2),
+            "overall_score": round(evaluation.overall_score, 3),
+            "verdict": evaluation.verdict,
+            "passed": evaluation.passed,
+        },
+        error="" if evaluation.passed else f"evaluation failed: {evaluation.describe()}",
+    )
+
+
 def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
     profile = _resolve_profile(task, job, library)
     out = task.get("out")
@@ -241,7 +307,9 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
         raise ValueError("speak task needs an 'out' path for the WAV")
     out_path = job.output_path(out)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    result = speak(task.get("text"), VoiceModel.from_profile(profile), seed=int(task.get("seed", 0)))
+    result = speak(
+        task.get("text"), VoiceModel.from_profile(profile), seed=int(task.get("seed", 0))
+    )
     write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
     return TaskResult(
         index=task.index,
@@ -300,3 +368,52 @@ def _run_clone(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
             "similarity": round(similarity, 3),
         },
     )
+
+
+_RUNNERS = {
+    "speak": _run_speak,
+    "clone": _run_clone,
+    "analyze": _run_analyze,
+    "evaluate": _run_evaluate,
+}
+
+
+def run_batch(
+    job: BatchJob,
+    library: VoiceLibrary,
+    stop_on_error: bool = False,
+    progress=None,
+) -> BatchResult:
+    """Run every task in ``job`` in order, recording each outcome.
+
+    A task that raises is recorded as ``failed`` (with the error) and
+    the batch carries on, unless ``stop_on_error`` is set — then the
+    remaining tasks are recorded as ``skipped``. ``progress`` is an
+    optional callable called with each finished :class:`TaskResult`.
+    """
+    started = time.monotonic()
+    results: list[TaskResult] = []
+    stopped = False
+    for task in job.tasks:
+        if stopped:
+            results.append(TaskResult(index=task.index, kind=task.kind, status="skipped"))
+            continue
+        task_started = time.monotonic()
+        try:
+            result = _RUNNERS[task.kind](task, job, library)
+            result.duration_s = time.monotonic() - task_started
+        except (AudioError, ValueError, OSError) as exc:
+            result = TaskResult(
+                index=task.index,
+                kind=task.kind,
+                status="failed",
+                summary=f"{task.kind} failed: {exc}",
+                error=str(exc),
+                duration_s=time.monotonic() - task_started,
+            )
+            if stop_on_error:
+                stopped = True
+        results.append(result)
+        if progress is not None:
+            progress(result)
+    return BatchResult(results=results, duration_s=time.monotonic() - started)

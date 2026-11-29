@@ -1,0 +1,236 @@
+"""Unit tests for the HTTP API — pure handler, no socket binding."""
+
+import base64
+import json
+
+import pytest
+
+from voice_studio.analyze import analyze_reference
+from voice_studio.api import MAX_BODY_BYTES, ApiError, Request, Response, VoiceStudioApi
+from voice_studio.audio import TARGET_SAMPLE_RATE, write_wav, write_wav_bytes
+from voice_studio.library import VoiceLibrary
+from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
+
+SR = TARGET_SAMPLE_RATE
+
+
+def _utterance(spec, seed, duration_s=3.0):
+    return synthesize_utterance(spec, duration_s=duration_s, seed=seed, sample_rate=SR)
+
+
+def _wav_b64(samples):
+    return base64.b64encode(write_wav_bytes(samples, SR)).decode("ascii")
+
+
+def _profile_dict(tmp_path, spec, seed, name):
+    path = tmp_path / f"{name}.wav"
+    write_wav(str(path), _utterance(spec, seed), SR)
+    return analyze_reference(str(path), name=name).profile.to_dict()
+
+
+@pytest.fixture
+def api(tmp_path):
+    return VoiceStudioApi(VoiceLibrary(tmp_path / "library"))
+
+
+@pytest.fixture
+def alice(tmp_path):
+    return _profile_dict(tmp_path, SPEAKER_A, seed=1, name="alice")
+
+
+def _call(api, method, path, body=None):
+    raw = b"" if body is None else json.dumps(body).encode("utf-8")
+    return api.handle(Request(method=method, path=path, body=raw))
+
+
+def test_health_reports_version(api):
+    response = _call(api, "GET", "/health")
+    assert response.status == 200
+    assert response.payload["status"] == "ok"
+    assert response.payload["version"]
+
+
+def test_unknown_route_is_404(api):
+    assert _call(api, "GET", "/nope").status == 404
+
+
+def test_malformed_json_is_400(api):
+    response = api.handle(Request(method="POST", path="/v1/analyze", body=b"{not json"))
+    assert response.status == 400
+    assert "error" in response.payload
+
+
+def test_non_object_json_is_400(api):
+    response = api.handle(Request(method="POST", path="/v1/analyze", body=b"[1, 2]"))
+    assert response.status == 400
+
+
+def test_list_voices_empty(api):
+    response = _call(api, "GET", "/v1/voices")
+    assert response.status == 200
+    assert response.payload == {"voices": []}
+
+
+def test_analyze_returns_profile(api):
+    samples = _utterance(SPEAKER_A, seed=1)
+    response = _call(api, "POST", "/v1/analyze", {"wav_base64": _wav_b64(samples), "name": "alice"})
+    assert response.status == 200
+    profile = response.payload["profile"]
+    assert profile["name"] == "alice"
+    assert profile["mean_f0"] == pytest.approx(SPEAKER_A.base_f0, rel=0.25)
+    assert response.payload["n_frames"] > 100
+
+
+def test_analyze_rejects_bad_base64(api):
+    response = _call(api, "POST", "/v1/analyze", {"wav_base64": "!!!not-base64!!!"})
+    assert response.status == 400
+
+
+def test_analyze_rejects_non_wav(api):
+    encoded = base64.b64encode(b"not a wav").decode("ascii")
+    response = _call(api, "POST", "/v1/analyze", {"wav_base64": encoded})
+    assert response.status == 400
+
+
+def test_analyze_rejects_missing_wav(api):
+    assert _call(api, "POST", "/v1/analyze", {}).status == 400
+
+
+def test_compare_same_vs_different_voices(api):
+    a1 = _wav_b64(_utterance(SPEAKER_A, seed=1))
+    a2 = _wav_b64(_utterance(SPEAKER_A, seed=2))
+    b1 = _wav_b64(_utterance(SPEAKER_B, seed=1))
+    same = _call(api, "POST", "/v1/compare", {"wav_a_base64": a1, "wav_b_base64": a2})
+    diff = _call(api, "POST", "/v1/compare", {"wav_a_base64": a1, "wav_b_base64": b1})
+    assert same.status == 200 and diff.status == 200
+    assert same.payload["similarity"] > diff.payload["similarity"]
+    assert "same voice" in same.payload["verdict"]
+
+
+def test_clone_with_inline_profile(api, tmp_path, alice):
+    base = _utterance(SPEAKER_B, seed=5)
+    response = _call(api, "POST", "/v1/clone", {"profile": alice, "wav_base64": _wav_b64(base)})
+    assert response.status == 200
+    payload = response.payload
+    assert payload["target_f0"] == pytest.approx(alice["mean_f0"], rel=0.05)
+    assert payload["similarity"] > 0.7
+    assert payload["duration_s"] > 0
+    decoded = base64.b64decode(payload["wav_base64"])
+    assert decoded[:4] == b"RIFF"
+
+
+def test_clone_with_library_voice(api, tmp_path, alice):
+    added = _call(api, "POST", "/v1/voices", {"profile": alice, "tags": ["demo"]})
+    assert added.status == 201
+    base = _utterance(SPEAKER_B, seed=5)
+    response = _call(api, "POST", "/v1/clone", {"voice": "alice", "wav_base64": _wav_b64(base)})
+    assert response.status == 200
+    assert response.payload["similarity"] > 0.7
+
+
+def test_clone_unknown_voice_is_404(api):
+    base = _utterance(SPEAKER_B, seed=5)
+    response = _call(api, "POST", "/v1/clone", {"voice": "ghost", "wav_base64": _wav_b64(base)})
+    assert response.status == 404
+
+
+def test_clone_voice_and_profile_together_is_400(api, alice):
+    base = _utterance(SPEAKER_B, seed=5)
+    response = _call(
+        api,
+        "POST",
+        "/v1/clone",
+        {"voice": "alice", "profile": alice, "wav_base64": _wav_b64(base)},
+    )
+    assert response.status == 400
+
+
+def test_speak_returns_audio(api, alice):
+    response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hello from Mars."})
+    assert response.status == 200
+    payload = response.payload
+    assert payload["n_words"] == 3
+    assert payload["duration_s"] > 0
+    assert payload["similarity"] > 0.7
+    assert base64.b64decode(payload["wav_base64"])[:4] == b"RIFF"
+
+
+def test_speak_empty_text_is_400(api, alice):
+    response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "   "})
+    assert response.status == 400
+
+
+def test_speak_non_integer_seed_is_400(api, alice):
+    response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "seed": "zero"})
+    assert response.status == 400
+
+
+def test_evaluate_scores_audio(api, tmp_path, alice):
+    clip = _utterance(SPEAKER_A, seed=3)
+    response = _call(api, "POST", "/v1/evaluate", {"profile": alice, "wav_base64": _wav_b64(clip)})
+    assert response.status == 200
+    payload = response.payload
+    assert payload["similarity"] > 0.8
+    assert payload["passed"] is True
+    assert payload["verdict"] in ("excellent", "good", "fair", "poor")
+
+
+def test_voice_crud_round_trip(api, alice):
+    added = _call(api, "POST", "/v1/voices", {"profile": alice, "tags": ["demo"]})
+    assert added.status == 201
+    assert added.payload["voice"]["profile"]["name"] == "alice"
+
+    duplicate = _call(api, "POST", "/v1/voices", {"profile": alice})
+    assert duplicate.status == 409
+
+    listed = _call(api, "GET", "/v1/voices")
+    assert [voice["name"] for voice in listed.payload["voices"]] == ["alice"]
+    assert listed.payload["voices"][0]["tags"] == ["demo"]
+
+    got = _call(api, "GET", "/v1/voices/alice")
+    assert got.status == 200
+    assert got.payload["voice"]["profile"]["mean_f0"] == pytest.approx(alice["mean_f0"])
+
+    deleted = _call(api, "DELETE", "/v1/voices/alice")
+    assert deleted.status == 200
+    assert _call(api, "GET", "/v1/voices/alice").status == 404
+    assert _call(api, "DELETE", "/v1/voices/alice").status == 404
+
+
+def test_get_unknown_voice_is_404(api):
+    assert _call(api, "GET", "/v1/voices/ghost").status == 404
+
+
+def test_add_voice_rejects_bad_profile(api):
+    response = _call(api, "POST", "/v1/voices", {"profile": {"name": "x"}})
+    assert response.status == 400
+
+
+def test_request_json_body_empty_is_400():
+    request = Request(method="POST", path="/v1/analyze", body=b"")
+    with pytest.raises(ApiError):
+        request.json_body()
+
+
+def test_response_shape():
+    response = Response(200, {"ok": True})
+    assert response.status == 200
+    assert response.payload == {"ok": True}
+    assert MAX_BODY_BYTES == 64 * 1024 * 1024
+
+
+def test_numpy_types_do_not_leak_into_json(api, alice):
+    # Every payload must survive json.dumps — numpy scalars would not.
+    clip = _utterance(SPEAKER_A, seed=3)
+    base = _utterance(SPEAKER_B, seed=5)
+    for method, path, body in [
+        ("GET", "/health", None),
+        ("POST", "/v1/analyze", {"wav_base64": _wav_b64(clip)}),
+        ("POST", "/v1/compare", {"wav_a_base64": _wav_b64(clip), "wav_b_base64": _wav_b64(clip)}),
+        ("POST", "/v1/clone", {"profile": alice, "wav_base64": _wav_b64(base)}),
+        ("POST", "/v1/speak", {"profile": alice, "text": "Hello."}),
+        ("POST", "/v1/evaluate", {"profile": alice, "wav_base64": _wav_b64(clip)}),
+    ]:
+        response = _call(api, method, path, body)
+        assert response.status == 200, (method, path, response.payload)
+        json.dumps(response.payload)

@@ -11,11 +11,13 @@ from voice_studio.audio import (
     frame_energy,
     frame_signal,
     load_wav,
+    load_wav_bytes,
     peak_normalize,
     resample,
     rms_normalize,
     spectral_gate_denoise,
     trim_silence,
+    write_wav_bytes,
 )
 
 
@@ -229,3 +231,24 @@ def test_condition_reference_trims_and_levels():
 def test_trim_silence_all_silence_returns_empty():
     trimmed = trim_silence(np.zeros(16000, dtype=np.float32), 16000)
     assert len(trimmed) == 0
+
+
+def test_wav_bytes_round_trip():
+    rng = np.random.default_rng(7)
+    samples = rng.uniform(-0.8, 0.8, 16000).astype(np.float32)
+    data = write_wav_bytes(samples, 16000)
+    assert data[:4] == b"RIFF"
+    recovered, sample_rate = load_wav_bytes(data)
+    assert sample_rate == 16000
+    assert len(recovered) == len(samples)
+    assert np.max(np.abs(recovered - samples)) < 2 / 32768 + 1e-6  # ~1 LSB each way
+
+
+def test_wav_bytes_rejects_non_wav():
+    with pytest.raises(AudioError):
+        load_wav_bytes(b"this is not a wav file at all")
+
+
+def test_wav_bytes_rejects_empty():
+    with pytest.raises(AudioError):
+        load_wav_bytes(b"")

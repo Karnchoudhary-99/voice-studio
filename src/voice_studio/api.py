@@ -1,0 +1,369 @@
+"""HTTP API for Voice Cloning Studio — JSON over HTTP, stdlib only.
+
+Every studio operation is exposed as an endpoint so the voice studio
+can be driven from another process, a web page, or a curl tour:
+
+- ``GET /health`` — liveness probe.
+- ``GET /v1/voices`` — list the cloned voices in the library.
+- ``GET /v1/voices/<name>`` — one voice's speaker profile.
+- ``POST /v1/voices`` — add a speaker profile to the library.
+- ``DELETE /v1/voices/<name>`` — remove a voice from the library.
+- ``POST /v1/analyze`` — analyse a reference clip into a profile.
+- ``POST /v1/compare`` — similarity between two reference clips.
+- ``POST /v1/clone`` — reshape a recording into a cloned voice.
+- ``POST /v1/speak`` — speak text in a cloned voice.
+- ``POST /v1/evaluate`` — score audio against a speaker profile.
+
+Audio travels as base64-encoded WAV bytes (``wav_base64`` fields),
+profiles as the same JSON ``SpeakerProfile.to_dict`` produces, so any
+HTTP client can use the API without a special codec. Routing lives in
+the pure :meth:`VoiceStudioApi.handle` method — it takes a
+:class:`Request` and returns a :class:`Response` with no socket
+involved — so the whole API is unit-testable without binding a port
+(the HTTP server in :mod:`voice_studio.server` is a thin adapter over
+it, and binding localhost needs no test).
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+from dataclasses import dataclass, field
+
+from voice_studio import __version__
+from voice_studio.analyze import SpeakerProfile, analyze_samples, describe
+from voice_studio.audio import (
+    TARGET_SAMPLE_RATE,
+    AudioError,
+    load_wav_bytes,
+    resample,
+    write_wav_bytes,
+)
+from voice_studio.clone import VoiceModel, clone_voice, describe_model
+from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.eval import evaluate_audio
+from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
+from voice_studio.tts import speak
+
+MAX_BODY_BYTES = 64 * 1024 * 1024
+
+
+class ApiError(Exception):
+    """An error that maps to an HTTP status code and a JSON error body."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+@dataclass
+class Request:
+    """One HTTP request, already read off the wire."""
+
+    method: str
+    path: str
+    body: bytes = b""
+    query: dict[str, str] = field(default_factory=dict)
+
+    def json_body(self) -> dict:
+        """Parse the request body as a JSON object.
+
+        Raises ``ApiError`` (400) for empty, malformed, or non-object
+        bodies — the API only ever accepts JSON objects.
+        """
+        if not self.body:
+            raise ApiError(400, "request body must be a JSON object")
+        try:
+            data = json.loads(self.body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ApiError(400, f"request body is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ApiError(400, "request body must be a JSON object")
+        return data
+
+
+@dataclass
+class Response:
+    """One HTTP response, ready to serialise."""
+
+    status: int
+    payload: dict
+
+
+def _wav_field(data: dict, name: str) -> tuple:
+    """Decode a base64 WAV field into ``(samples, sample_rate)``.
+
+    Raises ``ApiError`` (400) when the field is missing, not valid
+    base64, or not a readable WAV.
+    """
+    encoded = data.get(name)
+    if not isinstance(encoded, str) or not encoded:
+        raise ApiError(400, f"field {name!r} must be a base64-encoded WAV")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ApiError(400, f"field {name!r} is not valid base64: {exc}") from exc
+    try:
+        return load_wav_bytes(raw)
+    except AudioError as exc:
+        raise ApiError(400, f"field {name!r}: {exc}") from exc
+
+
+def _wav_base64(samples, sample_rate: int) -> str:
+    """Encode samples as a base64 WAV string for a JSON response."""
+    return base64.b64encode(write_wav_bytes(samples, sample_rate)).decode("ascii")
+
+
+def _at_16k(samples, sample_rate: int):
+    """Resample to the studio rate when the input is not already there."""
+    if sample_rate == TARGET_SAMPLE_RATE:
+        return samples
+    return resample(samples, sample_rate, TARGET_SAMPLE_RATE)
+
+
+class VoiceStudioApi:
+    """The studio's HTTP routes, as a pure request/response handler."""
+
+    def __init__(self, library: VoiceLibrary | None = None) -> None:
+        # NB: `or` would discard an empty library — VoiceLibrary
+        # defines __len__, so an empty one is falsy.
+        self.library = library if library is not None else VoiceLibrary(default_library_dir())
+
+    # --- routing -----------------------------------------------------------
+
+    def handle(self, request: Request) -> Response:
+        """Route one request and return its response (never raises)."""
+        try:
+            return self._route(request)
+        except ApiError as exc:
+            return Response(exc.status, {"error": exc.message})
+        except (AudioError, ValueError, KeyError) as exc:
+            return Response(400, {"error": str(exc)})
+
+    def _route(self, request: Request) -> Response:
+        method, path = request.method.upper(), request.path.rstrip("/") or "/"
+        if method == "GET" and path == "/health":
+            return Response(200, {"status": "ok", "version": __version__})
+        if method == "GET" and path == "/v1/voices":
+            return self._list_voices()
+        if method == "POST" and path == "/v1/voices":
+            return self._add_voice(request.json_body())
+        if method == "GET" and path.startswith("/v1/voices/"):
+            return self._get_voice(path[len("/v1/voices/") :])
+        if method == "DELETE" and path.startswith("/v1/voices/"):
+            return self._delete_voice(path[len("/v1/voices/") :])
+        if method == "POST" and path == "/v1/analyze":
+            return self._analyze(request.json_body())
+        if method == "POST" and path == "/v1/compare":
+            return self._compare(request.json_body())
+        if method == "POST" and path == "/v1/clone":
+            return self._clone(request.json_body())
+        if method == "POST" and path == "/v1/speak":
+            return self._speak(request.json_body())
+        if method == "POST" and path == "/v1/evaluate":
+            return self._evaluate(request.json_body())
+        raise ApiError(404, f"no route for {request.method} {request.path}")
+
+    # --- library -----------------------------------------------------------
+
+    def _list_voices(self) -> Response:
+        voices = [
+            {
+                "name": entry.name,
+                "tags": entry.tags,
+                "notes": entry.notes,
+                "added_at": entry.added_at,
+                "mean_f0": entry.profile.mean_f0,
+                "duration_s": entry.profile.duration_s,
+                "n_references": entry.profile.n_references,
+                "summary": describe_entry(entry),
+            }
+            for entry in self.library.list_voices()
+        ]
+        return Response(200, {"voices": voices})
+
+    def _get_voice(self, name: str) -> Response:
+        try:
+            entry = self.library.get(name)
+        except KeyError as exc:
+            raise ApiError(404, str(exc)) from exc
+        return Response(200, {"voice": entry.to_dict()})
+
+    def _add_voice(self, data: dict) -> Response:
+        profile_data = data.get("profile")
+        if not isinstance(profile_data, dict):
+            raise ApiError(400, "field 'profile' must be a speaker profile object")
+        try:
+            profile = SpeakerProfile.from_dict(profile_data)
+        except (KeyError, ValueError, TypeError) as exc:
+            raise ApiError(400, f"field 'profile' is not a valid speaker profile: {exc}") from exc
+        tags = data.get("tags") or []
+        if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+            raise ApiError(400, "field 'tags' must be a list of strings")
+        notes = data.get("notes") or ""
+        if not isinstance(notes, str):
+            raise ApiError(400, "field 'notes' must be a string")
+        try:
+            entry = self.library.add(
+                profile,
+                tags=tags,
+                notes=notes,
+                overwrite=bool(data.get("overwrite", False)),
+            )
+        except ValueError as exc:
+            raise ApiError(409, str(exc)) from exc
+        return Response(201, {"voice": entry.to_dict()})
+
+    def _delete_voice(self, name: str) -> Response:
+        try:
+            self.library.remove(name)
+        except KeyError as exc:
+            raise ApiError(404, str(exc)) from exc
+        return Response(200, {"removed": name})
+
+    # --- analysis ----------------------------------------------------------
+
+    def _analyze(self, data: dict) -> Response:
+        samples, sample_rate = _wav_field(data, "wav_base64")
+        name = data.get("name")
+        if name is not None and not isinstance(name, str):
+            raise ApiError(400, "field 'name' must be a string")
+        result = analyze_samples(
+            samples,
+            sample_rate,
+            name=name,
+            denoise=bool(data.get("denoise", False)),
+            source_path="api-upload",
+        )
+        return Response(
+            200,
+            {
+                "profile": result.profile.to_dict(),
+                "n_frames": result.n_frames,
+                "summary": describe(result.profile),
+            },
+        )
+
+    def _compare(self, data: dict) -> Response:
+        samples_a, rate_a = _wav_field(data, "wav_a_base64")
+        samples_b, rate_b = _wav_field(data, "wav_b_base64")
+        profile_a = analyze_samples(samples_a, rate_a, source_path="api-upload-a").profile
+        profile_b = analyze_samples(samples_b, rate_b, source_path="api-upload-b").profile
+        similarity = cosine_similarity(profile_a.embedding, profile_b.embedding)
+        if similarity >= 0.9:
+            verdict = "very likely the same voice"
+        elif similarity >= 0.8:
+            verdict = "possibly the same voice"
+        else:
+            verdict = "likely different voices"
+        return Response(200, {"similarity": similarity, "verdict": verdict, "voices": ["a", "b"]})
+
+    # --- cloning + synthesis -----------------------------------------------
+
+    def _profile_from_body(self, data: dict) -> SpeakerProfile:
+        """Resolve a voice from a library name or an inline profile.
+
+        ``{"voice": "<name>"}`` looks the voice up in the library;
+        ``{"profile": {...}}`` uses the profile as given. A request
+        with neither (or both) is a 400.
+        """
+        voice = data.get("voice")
+        profile_data = data.get("profile")
+        if voice is not None and profile_data is not None:
+            raise ApiError(400, "give either 'voice' or 'profile', not both")
+        if isinstance(voice, str) and voice:
+            try:
+                return self.library.get(voice).profile
+            except KeyError as exc:
+                raise ApiError(404, str(exc)) from exc
+        if isinstance(profile_data, dict):
+            try:
+                return SpeakerProfile.from_dict(profile_data)
+            except (KeyError, ValueError, TypeError) as exc:
+                raise ApiError(
+                    400, f"field 'profile' is not a valid speaker profile: {exc}"
+                ) from exc
+        raise ApiError(400, "give a library voice name ('voice') or a profile ('profile')")
+
+    def _clone(self, data: dict) -> Response:
+        profile = self._profile_from_body(data)
+        samples, sample_rate = _wav_field(data, "wav_base64")
+        model = VoiceModel.from_profile(profile)
+        result = clone_voice(
+            _at_16k(samples, sample_rate),
+            TARGET_SAMPLE_RATE,
+            model,
+            preserve_formants=bool(data.get("preserve_formants", True)),
+            match_timbre=bool(data.get("match_timbre", True)),
+        )
+        similarity = cosine_similarity(
+            embed_samples(result.samples, TARGET_SAMPLE_RATE), model.embedding
+        )
+        return Response(
+            200,
+            {
+                "wav_base64": _wav_base64(result.samples, TARGET_SAMPLE_RATE),
+                "sample_rate": TARGET_SAMPLE_RATE,
+                "duration_s": len(result.samples) / TARGET_SAMPLE_RATE,
+                "source_f0": result.source_f0,
+                "target_f0": result.target_f0,
+                "pitch_ratio": result.pitch_ratio,
+                "source_centroid": result.source_centroid,
+                "target_centroid": result.target_centroid,
+                "achieved_centroid": result.achieved_centroid,
+                "similarity": similarity,
+                "voice": describe_model(model),
+            },
+        )
+
+    def _speak(self, data: dict) -> Response:
+        profile = self._profile_from_body(data)
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ApiError(400, "field 'text' must be a non-empty string")
+        seed = data.get("seed", 0)
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ApiError(400, "field 'seed' must be an integer")
+        model = VoiceModel.from_profile(profile)
+        result = speak(text, model, seed=seed)
+        return Response(
+            200,
+            {
+                "wav_base64": _wav_base64(result.samples, TARGET_SAMPLE_RATE),
+                "sample_rate": TARGET_SAMPLE_RATE,
+                "text": result.text,
+                "duration_s": result.duration_s,
+                "n_words": result.n_words,
+                "mean_f0": result.mean_f0,
+                "target_f0": model.mean_f0,
+                "similarity": result.similarity,
+                "voice": describe_model(model),
+            },
+        )
+
+    def _evaluate(self, data: dict) -> Response:
+        profile = self._profile_from_body(data)
+        samples, sample_rate = _wav_field(data, "wav_base64")
+        evaluation = evaluate_audio(
+            _at_16k(samples, sample_rate),
+            TARGET_SAMPLE_RATE,
+            VoiceModel.from_profile(profile),
+        )
+        return Response(
+            200,
+            {
+                "similarity": evaluation.similarity,
+                "mean_f0": evaluation.mean_f0,
+                "pitch_error_semitones": evaluation.pitch_error_semitones,
+                "centroid": evaluation.centroid,
+                "brightness_error": evaluation.brightness_error,
+                "clipping_fraction": evaluation.artifacts.clipping_fraction,
+                "dc_offset": evaluation.artifacts.dc_offset,
+                "overall_score": evaluation.overall_score,
+                "verdict": evaluation.verdict,
+                "passed": evaluation.passed,
+                "summary": evaluation.describe(),
+            },
+        )

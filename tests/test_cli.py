@@ -222,3 +222,29 @@ def test_cli_analyze_denoise_flags(tmp_path, capsys):
     assert main(["analyze", path, a2, "--no-denoise"]) == 0
     out = capsys.readouterr().out
     assert "2 reference clips" in out
+
+
+def test_cli_serve_wires_host_port_and_library(monkeypatch, tmp_path):
+    from voice_studio.cli import build_parser
+
+    args = build_parser().parse_args(["serve"])
+    assert args.host == "127.0.0.1"
+    assert args.port == 8000
+    args = build_parser().parse_args(["serve", "--host", "0.0.0.0", "--port", "8123"])
+    assert args.host == "0.0.0.0"
+    assert args.port == 8123
+
+    seen = {}
+
+    def fake_serve(host, port, library):
+        seen["host"] = host
+        seen["port"] = port
+        seen["library_path"] = str(library.path)
+
+    monkeypatch.setattr("voice_studio.cli.serve", fake_serve)
+    assert main(["--library", str(tmp_path / "lib"), "serve", "--port", "8123"]) == 0
+    assert seen == {
+        "host": "127.0.0.1",
+        "port": 8123,
+        "library_path": str(tmp_path / "lib"),
+    }

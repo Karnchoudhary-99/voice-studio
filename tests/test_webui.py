@@ -45,6 +45,7 @@ def test_web_ui_covers_every_workflow(api):
         "speak-style",
         "speak-seed",
         "speak-ssml",
+        "speak-lexicon",
         "speak-btn",
         "speak-audio",
         "clone-file",
@@ -54,11 +55,18 @@ def test_web_ui_covers_every_workflow(api):
         "verify-btn",
     ):
         assert f'id="{element_id}"' in html
+    # All four audio effects are offered as checkboxes.
+    for effect in ("echo", "reverb", "fade", "loudness"):
+        assert f'class="speak-effect" type="checkbox" value="{effect}"' in html
     # All six speaking styles are offered in the style picker.
     for style in ("neutral", "happy", "excited", "sad", "angry", "calm"):
         assert f'value="{style}"' in html
     # The speak form sends the SSML checkbox to POST /v1/speak.
     assert 'ssml: $("speak-ssml").checked' in html
+    # The speak form sends the lexicon field and the ticked effects.
+    assert "lexicon: lexiconRaw ? lexicon : undefined" in html
+    assert "effects: effects" in html
+    assert 'document.querySelectorAll(".speak-effect:checked")' in html
 
 
 def test_web_ui_has_no_external_dependencies():

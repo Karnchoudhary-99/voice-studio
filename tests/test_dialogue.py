@@ -156,3 +156,72 @@ def test_result_describe_and_dict(library):
     assert len(data["lines"]) == 2
     assert data["lines"][0]["voice"] == "alice"
     assert data["lines"][1]["start_s"] > data["lines"][0]["start_s"]
+
+
+# --- CLI -----------------------------------------------------------------
+
+
+def test_cli_dialogue_ok(tmp_path, library, capsys):
+    script = tmp_path / "chat.txt"
+    script.write_text("[alice] Hello, Bob.\n[bob] Hi, Alice.\n", encoding="utf-8")
+    out = tmp_path / "dialogue.wav"
+    from voice_studio.cli import main
+
+    assert main(["--library", str(tmp_path / "library"), "dialogue", str(script), "--out", str(out)]) == 0
+    assert out.exists() and out.stat().st_size > 0
+    captured = capsys.readouterr().out
+    assert "2 turns" in captured
+    assert "[alice]" in captured and "[bob]" in captured
+
+
+def test_cli_dialogue_json(tmp_path, library, capsys):
+    script = tmp_path / "chat.txt"
+    script.write_text("[alice] Hello.\n[bob] Hi.\n", encoding="utf-8")
+    from voice_studio.cli import main
+
+    assert (
+        main(
+            [
+                "--library",
+                str(tmp_path / "library"),
+                "dialogue",
+                str(script),
+                "--out",
+                str(tmp_path / "d.wav"),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr().out
+    assert '"n_lines": 2' in captured
+    assert '"voice": "bob"' in captured
+
+
+def test_cli_dialogue_unknown_voice(tmp_path, library):
+    script = tmp_path / "chat.txt"
+    script.write_text("[carol] Hello.\n", encoding="utf-8")
+    from voice_studio.cli import main
+
+    assert (
+        main(["--library", str(tmp_path / "library"), "dialogue", str(script), "--out", str(tmp_path / "d.wav")])
+        == 2
+    )
+
+
+def test_cli_dialogue_missing_script(tmp_path, library):
+    from voice_studio.cli import main
+
+    assert (
+        main(
+            [
+                "--library",
+                str(tmp_path / "library"),
+                "dialogue",
+                str(tmp_path / "nope.txt"),
+                "--out",
+                str(tmp_path / "d.wav"),
+            ]
+        )
+        == 2
+    )

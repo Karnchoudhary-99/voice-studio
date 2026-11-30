@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from voice_studio.analyze import analyze_reference
+from voice_studio.clone import VoiceModel
 from voice_studio.lexicon import (
     LEXICON_FORMAT_VERSION,
     Lexicon,
@@ -11,6 +13,8 @@ from voice_studio.lexicon import (
     load_lexicon,
     save_lexicon,
 )
+from voice_studio.synth import SPEAKER_A
+from voice_studio.tts import normalize_text, plan_segments, speak
 
 
 def test_apply_substitutes_case_insensitively():
@@ -101,8 +105,6 @@ def test_apostrophe_keys():
 
 
 def test_normalize_applies_lexicon():
-    from voice_studio.tts import normalize_text
-
     lex = Lexicon(entries={"sql": "sequel"})
     assert normalize_text("I know SQL.", lex) == "i know sequel."
     # No lexicon: the letters are spoken as-is.
@@ -110,19 +112,12 @@ def test_normalize_applies_lexicon():
 
 
 def test_plan_segments_use_lexicon_spelling():
-    from voice_studio.synth import SPEAKER_A
-    from voice_studio.tts import plan_segments
-
     lex = Lexicon(entries={"sql": "sequel"})
     letters = "".join(s.text for s in plan_segments("SQL", SPEAKER_A, lexicon=lex))
     assert letters == "sequel"
 
 
-def test_speak_reports_lexicon_text_and_longer_audio(model_b=None):
-    from voice_studio.clone import VoiceModel
-    from voice_studio.analyze import analyze_reference
-    from voice_studio.tts import speak
-
+def test_speak_reports_lexicon_text_and_longer_audio():
     profile = analyze_reference("examples/samples/speaker-b-1.wav", name="speaker-b").profile
     model = VoiceModel.from_profile(profile)
     lex = Lexicon(entries={"sql": "sequel"})
@@ -136,10 +131,6 @@ def test_speak_reports_lexicon_text_and_longer_audio(model_b=None):
 
 
 def test_speak_ssml_with_lexicon():
-    from voice_studio.clone import VoiceModel
-    from voice_studio.analyze import analyze_reference
-    from voice_studio.tts import speak
-
     profile = analyze_reference("examples/samples/speaker-b-1.wav", name="speaker-b").profile
     model = VoiceModel.from_profile(profile)
     lex = Lexicon(entries={"sql": "sequel"})

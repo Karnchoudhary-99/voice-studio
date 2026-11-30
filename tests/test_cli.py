@@ -581,9 +581,7 @@ def test_cli_speak_with_lexicon(tmp_path, capsys):
     lexicon = tmp_path / "lex.json"
     lexicon.write_text(json.dumps({"version": 1, "entries": {"sql": "sequel"}}), encoding="utf-8")
     out = tmp_path / "spoken.wav"
-    assert (
-        main(["speak", str(profile), "SQL", "--out", str(out), "--lexicon", str(lexicon)]) == 0
-    )
+    assert main(["speak", str(profile), "SQL", "--out", str(out), "--lexicon", str(lexicon)]) == 0
     printed = capsys.readouterr().out
     assert "'sequel'" in printed
     assert "lexicon applied (1 entries)" in printed

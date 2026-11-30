@@ -25,6 +25,7 @@ reference recording, then speak any text in that voice.
 - [x] Web UI (browser page at `/`: analyse, library, speak, clone, verify — no build step, no CDN)
 - [x] Prosody transfer (borrow a recording's pitch + energy contour for a spoken line)
 - [x] SSML-lite markup (break, emphasis, prosody, say-as, s/p: steer delivery inside the text)
+- [x] Pronunciation lexicon (word/phrase -> spoken spelling, for names, acronyms and loanwords)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 
 ## Design
@@ -302,6 +303,37 @@ prosody reads 1.74 s vs 2.72 s at the same pitch, `+4st` reads at
 from 1.42x to 1.86x, and similarity never drops below 0.86. Honest
 limit: the sentence contour restarts at each run boundary, so a
 break or a markup change resets the melody mid-sentence.
+
+### Pronunciation lexicon
+
+Names, acronyms and loanwords often come out wrong from a
+letter-by-letter planner, so a lexicon maps a word or phrase to the
+spelling it should be spoken as — `SQL -> sequel`, `Muse -> myooz`,
+`GIF -> jif`, `New York -> new yawk`. Substitution is
+case-insensitive, word-boundary matched (`SQL` never fires inside
+`MySQL`) and longest-phrase-first, and it runs before normalisation,
+so it composes with styles, SSML and prosody:
+
+```bash
+# Manage the lexicon (default: ~/.voice-studio/lexicon.json).
+voice-studio lexicon add SQL sequel
+voice-studio lexicon add "New York" "new yawk"
+voice-studio lexicon list
+voice-studio lexicon remove SQL
+
+# Speak with a one-off lexicon file (or the managed one via --lexicon).
+voice-studio speak alice.json "I know SQL." --out sql.wav --lexicon lexicon.json
+```
+
+A lexicon is a plain JSON file (`{"version": 1, "entries": {...}}`),
+so it can be edited by hand and shared; keys must be words of
+letters, replacements speakable text. The API takes the same entries
+inline (`POST /v1/speak`, `"lexicon": {"SQL": "sequel"}`) and batch
+speak tasks take a `"lexicon"` object. Measured on speaker B (full
+table in `docs/lexicon-baseline.md`, demo in
+`examples/lexicon_demo.py`): the four-entry lexicon rewrites the
+spoken text, the audio runs 5.66 s vs 5.19 s plain, and similarity
+stays at 0.931 vs 0.921 — the voice is unchanged, only the words are.
 
 ## Voice library
 

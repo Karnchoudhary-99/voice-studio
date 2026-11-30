@@ -36,3 +36,4 @@ jobs:
       - run: python examples/webui_demo.py
       - run: python examples/prosody_demo.py
       - run: python examples/ssml_demo.py
+      - run: python examples/lexicon_demo.py

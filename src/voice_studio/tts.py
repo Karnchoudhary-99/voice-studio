@@ -30,6 +30,7 @@ import numpy as np
 from voice_studio.audio import TARGET_SAMPLE_RATE, peak_normalize
 from voice_studio.clone import VoiceModel, adapt_speaker_spec, measure_voice
 from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.lexicon import Lexicon, apply_lexicon
 from voice_studio.style import StylePreset, parse_style
 from voice_studio.synth import N_HARMONICS, SPEAKER_A, SpeakerSpec, formant_weight
 
@@ -72,18 +73,23 @@ SENTENCE_PAUSE = 0.35
 MAX_TEXT_CHARS = 2000
 
 
-def normalize_text(text: str) -> str:
+def normalize_text(text: str, lexicon: Lexicon | None = None) -> str:
     """Normalise raw text into the speakable alphabet.
 
     Lower-cases, spells out digits, keeps ``a-z``, spaces and the
     punctuation ``.,?!`` (plus the apostrophe, which is dropped), and
     collapses repeated whitespace. Raises ``ValueError`` when nothing
     speakable remains.
+
+    ``lexicon`` (a :class:`~voice_studio.lexicon.Lexicon`) is applied
+    first, so its spoken spellings are what gets normalised — "SQL"
+    becomes "sequel" before the planner ever sees it.
     """
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     if len(text) > MAX_TEXT_CHARS:
         raise ValueError(f"text is too long ({len(text)} chars, max {MAX_TEXT_CHARS})")
+    text = apply_lexicon(text, lexicon)
     lowered = text.lower()
     spelled = "".join(_DIGIT_WORDS.get(ch, ch) for ch in lowered)
     # Apostrophes vanish (don't -> dont); hyphens become word gaps.
@@ -187,6 +193,7 @@ def plan_segments(
     text: str,
     spec: SpeakerSpec,
     style: StylePreset | str | None = None,
+    lexicon: Lexicon | None = None,
 ) -> list[Segment]:
     """Turn normalised text into a timed segment plan.
 
@@ -202,7 +209,7 @@ def plan_segments(
     the contour's deviation from 1.0 — so ``neutral`` leaves the plan
     exactly as it was before styles existed.
     """
-    normalised = normalize_text(text)
+    normalised = normalize_text(text, lexicon=lexicon)
     style = parse_style(style)
     return _plan_text(normalised, spec, style)
 
@@ -211,6 +218,7 @@ def plan_ssml_segments(
     runs: list,
     spec: SpeakerSpec,
     style: StylePreset | str | None = None,
+    lexicon: Lexicon | None = None,
 ) -> list[Segment]:
     """Plan SSML runs (:mod:`voice_studio.ssml`) into one segment plan.
 
@@ -229,9 +237,12 @@ def plan_ssml_segments(
         if run.break_before_s > 0:
             segments.append(Segment("pause", "", run.break_before_s, spec.formants, 1.0))
         if run.text:
+            # The lexicon applies to each run's (already normalised)
+            # text, so markup and pronunciations compose.
+            run_text = apply_lexicon(run.text, lexicon)
             segments.extend(
                 _plan_text(
-                    run.text,
+                    run_text,
                     spec,
                     style,
                     tempo=run.tempo,
@@ -330,6 +341,7 @@ def speak(
     base_spec: SpeakerSpec = SPEAKER_A,
     style: StylePreset | str | None = None,
     ssml: bool = False,
+    lexicon: Lexicon | None = None,
 ) -> SpeakResult:
     """Speak ``text`` in ``model``'s cloned voice.
 
@@ -348,6 +360,10 @@ def speak(
     and say-as steer the delivery inside the text. With ``ssml=False``
     (the default) the text is spoken exactly as before — angle
     brackets are dropped by normalisation, never interpreted.
+
+    ``lexicon`` (a :class:`~voice_studio.lexicon.Lexicon`) substitutes
+    spoken spellings before planning, in both the plain and SSML
+    paths; ``None`` speaks exactly as before.
     """
     style = parse_style(style)
     adapted = adapt_speaker_spec(base_spec, model, seed=seed, sample_rate=sample_rate)
@@ -358,9 +374,12 @@ def speak(
         # Punctuation-only runs ("." after a closing tag) join onto
         # the previous word instead of floating as a separate token.
         normalised = re.sub(r"\s+([.,?!])", r"\1", " ".join(run.text for run in runs if run.text))
-        segments = plan_ssml_segments(runs, adapted, style=style)
+        segments = plan_ssml_segments(runs, adapted, style=style, lexicon=lexicon)
+        if lexicon is not None:
+            # The reported text is what was actually spoken.
+            normalised = normalize_text(normalised, lexicon=lexicon)
     else:
-        normalised = normalize_text(text)
+        normalised = normalize_text(text, lexicon=lexicon)
         segments = plan_segments(normalised, adapted, style=style)
     # The style's pitch shift moves the whole voice by semitones.
     pitch_shift = 2.0 ** (style.pitch_shift_semitones / 12.0)

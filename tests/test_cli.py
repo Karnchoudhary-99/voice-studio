@@ -447,3 +447,60 @@ def test_cli_analyze_json_includes_quality(tmp_path, capsys):
     out = capsys.readouterr().out
     printed = json.loads(out[out.index("{") :])
     assert printed["quality"]["verdict"] == "excellent"
+
+
+def test_cli_speak_style_flag(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    capsys.readouterr()
+    out_path = tmp_path / "happy.wav"
+    assert (
+        main(
+            [
+                "speak",
+                str(profile_path),
+                "Hello world, this is a test.",
+                "--out",
+                str(out_path),
+                "--style",
+                "happy",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Style: happy" in out
+    assert out_path.exists()
+
+
+def test_cli_speak_unknown_style_returns_error(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    assert (
+        main(
+            [
+                "speak",
+                str(profile_path),
+                "hello",
+                "--out",
+                str(tmp_path / "x.wav"),
+                "--style",
+                "robotic",
+            ]
+        )
+        == 2
+    )
+    assert "unknown speaking style" in capsys.readouterr().err
+
+
+def test_cli_speak_list_styles(capsys):
+    assert main(["speak", "--list-styles"]) == 0
+    out = capsys.readouterr().out
+    for name in ("neutral", "happy", "excited", "sad", "angry", "calm"):
+        assert name in out
+
+
+def test_cli_speak_missing_text_or_out_returns_error(tmp_path):
+    assert main(["speak"]) == 2

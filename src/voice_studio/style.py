@@ -116,7 +116,5 @@ def parse_style(value: StylePreset | str | None) -> StylePreset:
         name = value.strip().lower()
         if name in STYLES:
             return STYLES[name]
-        raise ValueError(
-            f"unknown speaking style {value!r} (known: {', '.join(list_styles())})"
-        )
+        raise ValueError(f"unknown speaking style {value!r} (known: {', '.join(list_styles())})")
     raise TypeError("style must be a StylePreset, a style name, or None")

@@ -115,8 +115,10 @@ def apply_reverb(
         raise ValueError("reverb room must be in [0, 1]")
     scale = sample_rate / 44100.0
     dry = samples.astype(np.float64)
-    # Four combs in parallel, summed; feedback grows with room size.
-    feedback = 0.84 * (0.5 + room)
+    # Four combs in parallel, summed; feedback grows with room size
+    # but must stay below 1.0 or the tail grows instead of decaying
+    # (0.84 is the classic Freeverb value, reached at room = 1).
+    feedback = 0.5 + 0.34 * room
     wet = np.zeros_like(dry)
     for delay_44k in _COMB_DELAYS_44100:
         wet += _comb_filter(dry, max(1, int(round(delay_44k * scale))), feedback)

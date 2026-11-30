@@ -22,6 +22,10 @@ can be driven from another process, a web page, or a curl tour:
   ``"params"``) or an optional prosody source recording
   (``"prosody"``: base64 WAV). SSML and prosody cannot combine: both
   steer delivery, so the request is rejected instead of guessing.
+- ``POST /v1/dialogue`` — render a scripted conversation (``"script"``:
+  ``[voice]``-tagged turns, optional ``:style`` per turn) in the
+  library's voices, joined with a gap or a crossfade; returns the
+  joined WAV plus a per-turn report.
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
 - ``POST /v1/verify`` — accept/reject a clip against a claimed voice.
 
@@ -52,6 +56,7 @@ from voice_studio.audio import (
     write_wav_bytes,
 )
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
+from voice_studio.dialogue import parse_dialogue_script, render_dialogue
 from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
@@ -193,6 +198,8 @@ class VoiceStudioApi:
             return self._clone(request.json_body())
         if method == "POST" and path == "/v1/speak":
             return self._speak(request.json_body())
+        if method == "POST" and path == "/v1/dialogue":
+            return self._dialogue(request.json_body())
         if method == "POST" and path == "/v1/evaluate":
             return self._evaluate(request.json_body())
         if method == "POST" and path == "/v1/verify":
@@ -423,6 +430,48 @@ class VoiceStudioApi:
                 "effects": [spec.name for spec in effects],
                 "prosody": "prosody" in data and data["prosody"] is not None,
                 "voice": describe_model(model),
+            },
+        )
+
+    def _dialogue(self, data: dict) -> Response:
+        script = data.get("script")
+        if not isinstance(script, str) or not script.strip():
+            raise ApiError(400, "field 'script' must be a non-empty string")
+        seed = data.get("seed", 0)
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ApiError(400, "field 'seed' must be an integer")
+        gap_s = data.get("gap_s", 0.4)
+        if not isinstance(gap_s, (int, float)) or isinstance(gap_s, bool) or gap_s < 0:
+            raise ApiError(400, "field 'gap_s' must be a non-negative number")
+        crossfade_ms = data.get("crossfade_ms", 0.0)
+        if (
+            not isinstance(crossfade_ms, (int, float))
+            or isinstance(crossfade_ms, bool)
+            or crossfade_ms < 0
+        ):
+            raise ApiError(400, "field 'crossfade_ms' must be a non-negative number")
+        try:
+            lines = parse_dialogue_script(script)
+            result = render_dialogue(
+                lines,
+                self.library,
+                seed=seed,
+                gap_s=float(gap_s),
+                crossfade_ms=float(crossfade_ms),
+            )
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
+        return Response(
+            200,
+            {
+                "wav_base64": _wav_base64(result.samples, TARGET_SAMPLE_RATE),
+                "sample_rate": TARGET_SAMPLE_RATE,
+                "duration_s": result.duration_s,
+                "n_lines": result.n_lines,
+                "n_words": result.n_words,
+                "mean_similarity": result.mean_similarity,
+                "summary": result.describe(),
+                "lines": [line.to_dict() for line in result.lines],
             },
         )
 

@@ -19,6 +19,7 @@ from voice_studio.batch import (
     write_result_json,
 )
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
+from voice_studio.dialogue import parse_dialogue_script, render_dialogue
 from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import (
@@ -161,6 +162,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers.add_parser("styles", help="List the speaking styles (for `speak --style`).")
+
+    dialogue = subparsers.add_parser(
+        "dialogue",
+        help="Render a scripted conversation in library voices ([voice] tags).",
+    )
+    dialogue.add_argument("script", help="Dialogue script file ([voice] tags, see README).")
+    dialogue.add_argument("--out", required=True, help="Path for the dialogue WAV output.")
+    dialogue.add_argument("--seed", type=int, default=0, help="Random seed (default 0).")
+    dialogue.add_argument(
+        "--gap",
+        type=float,
+        default=0.4,
+        help="Silence between turns in seconds (default 0.4; ignored with --crossfade-ms).",
+    )
+    dialogue.add_argument(
+        "--crossfade-ms",
+        type=float,
+        default=0.0,
+        help="Overlap turns by this many milliseconds instead of leaving a gap.",
+    )
+    dialogue.add_argument("--json", action="store_true", help="Print the per-turn report as JSON.")
 
     lexicon_cmd = subparsers.add_parser(
         "lexicon", help="Manage the pronunciation lexicon (word -> spoken spelling)."
@@ -592,6 +614,39 @@ def _speak(args: argparse.Namespace) -> int:
     print(f"Pitch: {result.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
     print(f"Similarity to reference voice: {result.similarity:.3f}")
     print(f"Spoken audio written to {args.out}")
+    return 0
+
+
+def _dialogue(args: argparse.Namespace) -> int:
+    try:
+        with open(args.script, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as exc:
+        print(f"error: cannot read script {args.script!r}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        lines = parse_dialogue_script(text)
+        result = render_dialogue(
+            lines,
+            _library(args),
+            seed=args.seed,
+            gap_s=args.gap,
+            crossfade_ms=args.crossfade_ms,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    write_wav(args.out, result.samples, TARGET_SAMPLE_RATE)
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        print(result.describe())
+        for line in result.lines:
+            print(
+                f"  [{line.voice}] {line.text!r} ({line.duration_s:.1f}s, "
+                f"pitch {line.mean_f0:.0f} Hz, similarity {line.similarity:.3f})"
+            )
+    print(f"Dialogue audio written to {args.out}")
     return 0
 
 
@@ -1041,6 +1096,8 @@ def main(argv=None) -> int:
         return _clone(args)
     if args.command == "speak":
         return _speak(args)
+    if args.command == "dialogue":
+        return _dialogue(args)
     if args.command == "lexicon":
         return _lexicon_cmd(args)
     if args.command == "styles":

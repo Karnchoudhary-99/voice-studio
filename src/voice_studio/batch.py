@@ -31,6 +31,10 @@ Task types:
 - ``verify`` — accept or reject a WAV against a claimed voice; a
   rejected clip fails the task (like a failed evaluation), and
   ``out`` writes a one-line Markdown verdict when given.
+- ``dialogue`` — render a scripted conversation (``"script"`` inline,
+  or ``"script_file"`` relative to the job file) in the library's
+  voices; writes a WAV. Optional ``"gap_s"`` / ``"crossfade_ms"`` /
+  ``"seed"`` steer the join.
 
 Voices come from the library by name (``"voice"``) or from a profile
 file (``"profile"``); a file-level ``"defaults"`` object supplies a
@@ -50,6 +54,7 @@ from dataclasses import dataclass, field
 from voice_studio.analyze import SpeakerProfile, analyze_reference, analyze_references
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
 from voice_studio.clone import VoiceModel, clone_voice
+from voice_studio.dialogue import parse_dialogue_script, render_dialogue
 from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_file
@@ -60,7 +65,7 @@ from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_file
 
 JOB_FORMAT_VERSION = 1
 
-TASK_TYPES = ("speak", "clone", "analyze", "evaluate", "verify")
+TASK_TYPES = ("speak", "clone", "analyze", "evaluate", "verify", "dialogue")
 
 # Required fields per task type, beyond "type" itself.
 _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -69,6 +74,7 @@ _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "analyze": ("wav",),
     "evaluate": ("wav",),
     "verify": ("wav",),
+    "dialogue": ("out",),
 }
 
 
@@ -141,6 +147,19 @@ def _validate_task(raw: object, index: int) -> BatchTask:
             raise ValueError(f"job {index} (speak): 'effects' is invalid: {exc}") from exc
     if kind == "analyze" and not isinstance(raw["wav"], (str, list)):
         raise ValueError(f"job {index} (analyze): 'wav' must be a path or a list of paths")
+    if kind == "dialogue":
+        has_script = isinstance(raw.get("script"), str)
+        has_file = isinstance(raw.get("script_file"), str)
+        if has_script == has_file:
+            raise ValueError(
+                f"job {index} (dialogue): give exactly one of 'script' or 'script_file'"
+            )
+        if "gap_s" in raw and not isinstance(raw["gap_s"], (int, float)):
+            raise ValueError(f"job {index} (dialogue): 'gap_s' must be a number")
+        if "crossfade_ms" in raw and not isinstance(raw["crossfade_ms"], (int, float)):
+            raise ValueError(f"job {index} (dialogue): 'crossfade_ms' must be a number")
+        if "seed" in raw and not isinstance(raw["seed"], int):
+            raise ValueError(f"job {index} (dialogue): 'seed' must be an integer")
     return BatchTask(index=index, kind=kind, fields=dict(raw))
 
 
@@ -449,12 +468,45 @@ def _run_verify(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRe
     )
 
 
+def _run_dialogue(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    if task.get("script_file"):
+        script_path = job.input_path(task.get("script_file"))
+        with open(script_path, encoding="utf-8") as handle:
+            script = handle.read()
+    else:
+        script = task.get("script")
+    out_path = job.output_path(task.get("out"))
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    result = render_dialogue(
+        parse_dialogue_script(script),
+        library,
+        seed=int(task.get("seed", 0)),
+        gap_s=float(task.get("gap_s", 0.4)),
+        crossfade_ms=float(task.get("crossfade_ms", 0.0)),
+    )
+    write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=result.describe(),
+        out=out_path,
+        measurements={
+            "lines": result.n_lines,
+            "words": result.n_words,
+            "duration_s": round(result.duration_s, 2),
+            "mean_similarity": round(result.mean_similarity, 3),
+        },
+    )
+
+
 _RUNNERS = {
     "speak": _run_speak,
     "clone": _run_clone,
     "analyze": _run_analyze,
     "evaluate": _run_evaluate,
     "verify": _run_verify,
+    "dialogue": _run_dialogue,
 }
 
 

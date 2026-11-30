@@ -500,3 +500,69 @@ def test_speak_prosody_plus_effects_is_400(api, alice):
         {"profile": alice, "text": "Hi.", "prosody": _wav_b64(base), "effects": ["echo"]},
     )
     assert response.status == 400
+
+
+# --- Dialogue --------------------------------------------------------------
+
+
+def _add_library_voice(api, tmp_path, spec, seed, name):
+    profile = _profile_dict(tmp_path, spec, seed, name)
+    response = _call(api, "POST", "/v1/voices", {"profile": profile})
+    assert response.status == 201
+    return profile
+
+
+def test_dialogue_renders_two_voices(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    _add_library_voice(api, tmp_path, SPEAKER_B, 1, "bob")
+    response = _call(
+        api,
+        "POST",
+        "/v1/dialogue",
+        {"script": "[alice] Hello, Bob.\n[bob:excited] Hi, Alice!"},
+    )
+    assert response.status == 200
+    payload = response.payload
+    assert payload["n_lines"] == 2
+    assert payload["n_words"] >= 4
+    assert payload["lines"][0]["voice"] == "alice"
+    assert payload["lines"][1]["voice"] == "bob"
+    assert payload["lines"][1]["style"] == "excited"
+    # Alice (~112 Hz) vs Bob (~190 Hz): each turn used its own voice.
+    assert payload["lines"][0]["mean_f0"] < 150
+    assert payload["lines"][1]["mean_f0"] > 160
+    assert payload["mean_similarity"] > 0.8
+    decoded = base64.b64decode(payload["wav_base64"])
+    assert len(decoded) > 1000
+
+
+def test_dialogue_crossfade_shortens(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    _add_library_voice(api, tmp_path, SPEAKER_B, 1, "bob")
+    script = "[alice] Hello there.\n[bob] Hi Alice."
+    gapped = _call(api, "POST", "/v1/dialogue", {"script": script, "gap_s": 0.5})
+    faded = _call(api, "POST", "/v1/dialogue", {"script": script, "crossfade_ms": 200})
+    assert gapped.status == 200 and faded.status == 200
+    assert faded.payload["duration_s"] < gapped.payload["duration_s"]
+
+
+def test_dialogue_unknown_voice_is_400(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    response = _call(api, "POST", "/v1/dialogue", {"script": "[carol] Hello."})
+    assert response.status == 400
+    assert "carol" in response.payload["error"]
+
+
+def test_dialogue_empty_script_is_400(api):
+    assert _call(api, "POST", "/v1/dialogue", {"script": "  "}).status == 400
+    assert _call(api, "POST", "/v1/dialogue", {}).status == 400
+
+
+def test_dialogue_bad_options_are_400(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    script = "[alice] Hello."
+    assert _call(api, "POST", "/v1/dialogue", {"script": script, "gap_s": -1}).status == 400
+    assert (
+        _call(api, "POST", "/v1/dialogue", {"script": script, "crossfade_ms": "fast"}).status == 400
+    )
+    assert _call(api, "POST", "/v1/dialogue", {"script": script, "seed": 1.5}).status == 400

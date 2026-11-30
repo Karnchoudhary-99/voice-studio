@@ -109,8 +109,28 @@ def main() -> int:
         )
         print(f"POST /v1/verify (impostor): {impostor['summary']}")
 
+        # A second voice, so the dialogue has someone to talk to.
+        bob_profile = _call(
+            api, "POST", "/v1/analyze", {"wav_base64": _wav_b64(SPEAKER_B, seed=1), "name": "bob"}
+        )["profile"]
+        _call(api, "POST", "/v1/voices", {"profile": bob_profile})
+        print("POST /v1/voices: bob saved to the library")
+        dialogue = _call(
+            api,
+            "POST",
+            "/v1/dialogue",
+            {"script": "[alice] Hello, Bob.\n[bob] Hi, Alice.", "gap_s": 0.4},
+        )
+        print(
+            f"POST /v1/dialogue: {dialogue['n_lines']} turns, "
+            f"{dialogue['duration_s']:.1f} s, mean similarity "
+            f"{dialogue['mean_similarity']:.3f}"
+        )
+
         _call(api, "DELETE", "/v1/voices/alice")
         print("DELETE /v1/voices/alice: removed")
+        _call(api, "DELETE", "/v1/voices/bob")
+        print("DELETE /v1/voices/bob: removed")
         print(f"GET /v1/voices: {len(_call(api, 'GET', '/v1/voices')['voices'])} voice(s) left")
     return 0
 

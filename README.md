@@ -27,6 +27,7 @@ reference recording, then speak any text in that voice.
 - [x] SSML-lite markup (break, emphasis, prosody, say-as, s/p: steer delivery inside the text)
 - [x] Pronunciation lexicon (word/phrase -> spoken spelling, for names, acronyms and loanwords)
 - [x] Audio effects (echo, Schroeder reverb, fades, loudness normalisation for rendered speech)
+- [x] Multi-speaker dialogue (scripted conversations in library voices, gap or crossfade joins)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 
 ## Design
@@ -362,6 +363,40 @@ speaker B (full table in `docs/effects-baseline.md`, demo in
 targets RMS so the peak drops to 0.83, and similarity stays
 0.92–0.96 across every chain.
 
+### Multi-speaker dialogue
+
+A conversation is a script — one turn per line, tagged with the
+voice that speaks it — rendered turn by turn in the library's
+voices and joined into a single WAV:
+
+```
+[alice] Hello, Bob. Did you see the launch?
+[bob:excited] I did! The whole dome was shaking.
+[alice] Then we should watch the replay tonight.
+```
+
+```bash
+voice-studio dialogue chat.txt --out chat.wav
+voice-studio dialogue chat.txt --out chat.wav --crossfade-ms 150
+voice-studio dialogue chat.txt --out chat.wav --json
+```
+
+Lines starting with `#` are comments, blank lines are ignored, and
+a line without a tag continues the previous turn. The optional
+`:style` after a voice name speaks that turn in a style
+(neutral/happy/excited/sad/angry/calm). Turns join with 0.4 s of
+silence by default (`--gap`); `--crossfade-ms` overlaps the turns
+with a linear crossfade instead, so a fast back-and-forth sounds
+continuous. The report lists every turn with its start time, pitch
+and similarity, so a drifted voice shows up at a glance. The API
+takes the same script on `POST /v1/dialogue`, and batch jobs take a
+`dialogue` task (`"script"` inline or `"script_file"`). Measured on
+the demo script (full table in `docs/dialogue-baseline.md`, demo in
+`examples/dialogue_demo.py`): 3 turns, 21 words, 11.2 s gapped
+(10.1 s crossfaded), Alice 106–119 Hz against her 112 Hz target,
+Bob 200 Hz excited against his 190 Hz target, mean similarity
+0.921.
+
 ## Voice library
 
 ```bash
@@ -440,7 +475,7 @@ python examples/library_batch_demo.py
 ### Batch jobs
 
 One job file runs a whole list of studio tasks in order — speak,
-clone, analyze, evaluate, verify — and records each outcome. A failed task
+clone, analyze, evaluate, verify, dialogue — and records each outcome. A failed task
 is reported and the batch carries on (unless `--stop-on-error` is
 given), so one bad clip does not lose the rest of the run.
 
@@ -460,7 +495,8 @@ A job file (see `examples/batch-jobs.json`):
     {"type": "speak", "text": "Welcome to Mars.", "out": "welcome.wav"},
     {"type": "clone", "wav": "samples/speaker-a-2.wav", "out": "cloned.wav"},
     {"type": "evaluate", "wav": "samples/speaker-a-1.wav", "out": "eval.md"},
-    {"type": "verify", "wav": "samples/speaker-a-2.wav", "out": "verify.md"}
+    {"type": "verify", "wav": "samples/speaker-a-2.wav", "out": "verify.md"},
+    {"type": "dialogue", "script": "[Alice] Hello, Bob.\n[Bob] Hi, Alice.", "out": "chat.wav"}
   ]
 }
 ```
@@ -655,6 +691,7 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 | POST | `/v1/compare` | `{"wav_a_base64": "...", "wav_b_base64": "..."}` → similarity + verdict |
 | POST | `/v1/clone` | `{"voice": "alice"` or `"profile": {...}`, `"wav_base64": "..."}` → cloned WAV + measurements |
 | POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements; optional `"style"`, `"ssml"`, `"lexicon"` (word -> spelling), `"effects"` (echo/reverb/fade/loudness) and `"prosody"` (base64 WAV) |
+| POST | `/v1/dialogue` | `{"script": "[alice] Hello.\n[bob] Hi.", "gap_s": 0.4}` → joined dialogue WAV + per-turn report; optional `"crossfade_ms"` and `"seed"` |
 | POST | `/v1/evaluate` | `{"voice": "alice", "wav_base64": "..."}` → the four evaluation axes |
 | POST | `/v1/verify` | `{"voice": "alice", "wav_base64": "...", "threshold": 0.85}` → similarity, threshold, accepted |
 
@@ -684,7 +721,9 @@ the delivery with break/emphasis/prosody/say-as markup), add a
 pronunciation lexicon (`SQL=sequel, Muse=myooz`) and tick audio
 effects (echo, reverb, fade, loudness), clone a
 recording, or verify a clip — with audio playback and WAV download
-in the page.
+in the page. A dialogue section renders a `[voice]`-tagged script
+between library voices (gap or crossfade between turns) and plays
+the joined conversation back with a per-turn report.
 
 The page is a single self-contained HTML file
 (`src/voice_studio/webui.py`): plain HTML/CSS/JS, no build step, no

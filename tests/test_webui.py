@@ -30,7 +30,14 @@ def test_root_serves_the_web_ui(api):
 def test_web_ui_covers_every_workflow(api):
     html = WEBUI_HTML
     # Every studio operation the page drives must be wired to an endpoint.
-    for endpoint in ("/v1/analyze", "/v1/voices", "/v1/speak", "/v1/clone", "/v1/verify"):
+    for endpoint in (
+        "/v1/analyze",
+        "/v1/voices",
+        "/v1/speak",
+        "/v1/clone",
+        "/v1/verify",
+        "/v1/dialogue",
+    ):
         assert endpoint in html
     # Every control the page promises must exist in the markup.
     for element_id in (
@@ -53,6 +60,11 @@ def test_web_ui_covers_every_workflow(api):
         "clone-audio",
         "verify-file",
         "verify-btn",
+        "dialogue-script",
+        "dialogue-gap",
+        "dialogue-crossfade",
+        "dialogue-btn",
+        "dialogue-audio",
     ):
         assert f'id="{element_id}"' in html
     # All four audio effects are offered as checkboxes.
@@ -67,6 +79,10 @@ def test_web_ui_covers_every_workflow(api):
     assert "lexicon: lexiconRaw ? lexicon : undefined" in html
     assert "effects: effects" in html
     assert 'document.querySelectorAll(".speak-effect:checked")' in html
+    # The dialogue form posts its script, gap and crossfade to POST /v1/dialogue.
+    assert 'apiCall("/v1/dialogue"' in html
+    assert "gap_s: gap" in html
+    assert "crossfade_ms: crossfade" in html
 
 
 def test_web_ui_has_no_external_dependencies():

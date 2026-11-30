@@ -38,3 +38,4 @@ jobs:
       - run: python examples/ssml_demo.py
       - run: python examples/lexicon_demo.py
       - run: python examples/effects_demo.py
+      - run: python examples/dialogue_demo.py

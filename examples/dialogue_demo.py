@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -37,7 +38,7 @@ def main() -> int:
     out_dir = os.path.join(os.path.dirname(__file__), "samples")
     os.makedirs(out_dir, exist_ok=True)
 
-    library = VoiceLibrary(os.path.join(out_dir, "dialogue-library"))
+    library = VoiceLibrary(tempfile.mkdtemp(prefix="dialogue-library-"))
     for spec, seed, name in [(SPEAKER_A, 1, "alice"), (SPEAKER_B, 1, "bob")]:
         reference_path = os.path.join(out_dir, f"reference-{name}.wav")
         reference = synthesize_utterance(spec, duration_s=3.0, seed=seed, sample_rate=SAMPLE_RATE)

@@ -380,3 +380,34 @@ def test_batch_speak_non_string_style_is_rejected(tmp_path):
     )
     with pytest.raises(ValueError, match="speak.*'style' must be a style name string"):
         load_job_file(path)
+
+
+def test_run_batch_speak_ssml(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [
+            {
+                "type": "speak",
+                "text": "Wait <break time=\"1s\"/> now.",
+                "ssml": True,
+                "out": "ssml.wav",
+            }
+        ],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.n_ok == 1
+    assert "SSML" in result.results[0].summary
+    samples, rate = load_wav(str(tmp_path / "out" / "ssml.wav"))
+    assert len(samples) > 2 * SR  # the 1s break is in the audio
+
+
+def test_load_job_file_rejects_non_boolean_ssml(tmp_path):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hi.", "ssml": "yes", "out": "x.wav"}],
+    )
+    with pytest.raises(ValueError, match="'ssml' must be a boolean"):
+        load_job_file(path)

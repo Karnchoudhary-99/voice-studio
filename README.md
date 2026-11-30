@@ -22,6 +22,7 @@ reference recording, then speak any text in that voice.
 - [x] Speaker identification (rank a clip against every library voice)
 - [x] Reference quality assessment (score a recording before cloning: verdict, issues, tips)
 - [x] Speaking styles (happy/excited/sad/angry/calm delivery: pitch, tempo, energy, pauses)
+- [x] Web UI (browser page at `/`: analyse, library, speak, clone, verify — no build step, no CDN)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 
 ## Design
@@ -519,6 +520,7 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 
 | Method | Path | Body / returns |
 | --- | --- | --- |
+| GET | `/` | the browser Web UI (HTML page, no JSON) |
 | GET | `/health` | `{"status": "ok", "version": ...}` |
 | GET | `/v1/voices` | library list (name, tags, mean F0, …) |
 | GET | `/v1/voices/<name>` | one voice's full profile |
@@ -544,6 +546,26 @@ python examples/api_demo.py
 
 # Live curl tour (run against `voice-studio serve`):
 bash examples/api.sh
+```
+
+## Web UI
+
+The API also serves a browser page at `GET /` — open
+`http://127.0.0.1:8000/` after `voice-studio serve` and the whole
+studio is clickable: analyse a reference WAV (with its quality
+verdict), save the voice to the library, pick a voice, speak text in
+it with any of the six styles, clone a recording, or verify a clip —
+with audio playback and WAV download in the page.
+
+The page is a single self-contained HTML file
+(`src/voice_studio/webui.py`): plain HTML/CSS/JS, no build step, no
+CDN, no external dependencies, so it works offline. It calls the same
+JSON endpoints as the CLI and curl tours — the browser is just another
+API client, not a second implementation.
+
+```bash
+# Live round trip through the real server (page + health + analyze/save/speak):
+python examples/webui_demo.py
 ```
 
 ## Honest limitations

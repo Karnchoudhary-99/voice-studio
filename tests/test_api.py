@@ -336,3 +336,66 @@ def test_speak_unknown_style_is_400(api, alice):
 def test_speak_non_string_style_is_400(api, alice):
     response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "style": 3})
     assert response.status == 400
+
+
+def _ramp_utterance(f0_start, f0_end, duration_s=2.5):
+    """Harmonic-stack utterance whose pitch ramps linearly (phase-continuous)."""
+    from voice_studio.synth import N_HARMONICS, formant_weight
+
+    n = int(duration_s * SR)
+    f0 = np.linspace(f0_start, f0_end, n)
+    phase = 2 * np.pi * np.cumsum(f0) / SR
+    harmonics = np.arange(1, N_HARMONICS + 1, dtype=np.float64)
+    weights = (
+        formant_weight(harmonics * ((f0_start + f0_end) / 2.0), SPEAKER_B.formants) / harmonics
+    )
+    signal = sum(w * np.sin(h * phase) for h, w in zip(harmonics, weights))
+    peak = float(np.max(np.abs(signal)))
+    return (signal * (0.8 / peak)).astype(np.float32)
+
+
+def _half_mean_f0(samples):
+    from voice_studio.audio import frame_signal
+    from voice_studio.features import pitch_track
+
+    frames = frame_signal(samples, SR, frame_ms=50.0, hop_ms=10.0)
+    f0s = pitch_track(frames, SR)
+    half = len(f0s) // 2
+    first = f0s[:half][f0s[:half] > 0]
+    second = f0s[half:][f0s[half:] > 0]
+    return float(np.mean(first)), float(np.mean(second))
+
+
+def test_speak_prosody_borrows_contour(api, alice):
+    from voice_studio.audio import load_wav_bytes
+
+    source = _ramp_utterance(150, 300)
+    response = _call(
+        api,
+        "POST",
+        "/v1/speak",
+        {
+            "profile": alice,
+            "text": "Hello world this is a test sentence for prosody.",
+            "prosody": _wav_b64(source),
+        },
+    )
+    assert response.status == 200
+    assert response.payload["prosody"] is True
+    samples, _ = load_wav_bytes(base64.b64decode(response.payload["wav_base64"]))
+    first, second = _half_mean_f0(samples)
+    assert second >= 1.08 * first
+    assert response.payload["similarity"] > 0.7
+
+
+def test_speak_without_prosody_flag_is_false(api, alice):
+    response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hi."})
+    assert response.status == 200
+    assert response.payload["prosody"] is False
+
+
+def test_speak_prosody_invalid_base64_is_400(api, alice):
+    response = _call(
+        api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "prosody": "not-base64!!"}
+    )
+    assert response.status == 400

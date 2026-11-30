@@ -14,7 +14,9 @@ can be driven from another process, a web page, or a curl tour:
 - ``POST /v1/compare`` — similarity between two reference clips.
 - ``POST /v1/clone`` — reshape a recording into a cloned voice.
 - ``POST /v1/speak`` — speak text in a cloned voice, with an optional
-  speaking style (``"style"``: neutral/happy/excited/sad/angry/calm).
+  speaking style (``"style"``: neutral/happy/excited/sad/angry/calm) and
+  an optional prosody source (``"prosody"``: base64 WAV whose pitch +
+  energy contour the delivery borrows).
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
 - ``POST /v1/verify`` — accept/reject a clip against a claimed voice.
 
@@ -48,6 +50,7 @@ from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
+from voice_studio.prosody import speak_with_prosody
 from voice_studio.style import parse_style
 from voice_studio.tts import speak
 from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
@@ -358,7 +361,17 @@ class VoiceStudioApi:
         except ValueError as exc:
             raise ApiError(400, str(exc)) from exc
         model = VoiceModel.from_profile(profile)
-        result = speak(text, model, seed=seed, style=style)
+        if "prosody" in data and data["prosody"] is not None:
+            source_samples, source_rate = _wav_field(data, "prosody")
+            result = speak_with_prosody(
+                text,
+                model,
+                _at_16k(source_samples, source_rate),
+                seed=seed,
+                style=style,
+            )
+        else:
+            result = speak(text, model, seed=seed, style=style)
         return Response(
             200,
             {
@@ -371,6 +384,7 @@ class VoiceStudioApi:
                 "target_f0": model.mean_f0,
                 "similarity": result.similarity,
                 "style": result.style,
+                "prosody": "prosody" in data and data["prosody"] is not None,
                 "voice": describe_model(model),
             },
         )

@@ -34,6 +34,7 @@ from voice_studio.library import (
     describe_entry,
 )
 from voice_studio.morph import morph_profiles
+from voice_studio.prosody import extract_prosody, speak_with_prosody
 from voice_studio.quality import assess_file
 from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
 from voice_studio.style import STYLES, list_styles
@@ -137,6 +138,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers.add_parser("styles", help="List the speaking styles (for `speak --style`).")
+
+    prosody = subparsers.add_parser(
+        "prosody",
+        help="Speak text in a cloned voice with a source recording's delivery.",
+    )
+    prosody.add_argument("source", help="WAV recording whose pitch + energy contour to borrow.")
+    prosody.add_argument(
+        "profile",
+        nargs="?",
+        help="Speaker profile JSON (from `analyze --save`), or omit with --voice.",
+    )
+    prosody.add_argument("--text", required=True, help="Text to speak.")
+    prosody.add_argument("--out", required=True, help="Path for the spoken WAV output.")
+    prosody.add_argument("--seed", type=int, default=0, help="Random seed (default 0).")
+    prosody.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
+    prosody.add_argument(
+        "--style",
+        default="neutral",
+        help="Speaking style: neutral, happy, excited, sad, angry or calm (default neutral).",
+    )
 
     evaluate = subparsers.add_parser("evaluate", help="Score a WAV file against a speaker profile.")
     evaluate.add_argument(
@@ -514,6 +535,35 @@ def _list_styles(args: argparse.Namespace) -> int:
     return 0
 
 
+def _prosody(args: argparse.Namespace) -> int:
+    profile = _profile_from_args(args)
+    if profile is None:
+        return 2
+    try:
+        source, source_rate = load_wav(args.source)
+    except AudioError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if source_rate != TARGET_SAMPLE_RATE:
+        source = resample(source, source_rate, TARGET_SAMPLE_RATE)
+    model = VoiceModel.from_profile(profile)
+    try:
+        contour = extract_prosody(source, TARGET_SAMPLE_RATE)
+        result = speak_with_prosody(args.text, model, source, seed=args.seed, style=args.style)
+    except (ValueError, TypeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    write_wav(args.out, result.samples, TARGET_SAMPLE_RATE)
+    print(describe_model(model))
+    print(contour.describe())
+    print(f"Speaking ({result.n_words} words, {result.duration_s:.1f}s): {result.text!r}")
+    print(f"Style: {result.style}")
+    print(f"Pitch: {result.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
+    print(f"Similarity to reference voice: {result.similarity:.3f}")
+    print(f"Spoken audio written to {args.out}")
+    return 0
+
+
 def _evaluate(args: argparse.Namespace) -> int:
     profile = _profile_from_args(args)
     if profile is None:
@@ -839,6 +889,8 @@ def main(argv=None) -> int:
         return _speak(args)
     if args.command == "styles":
         return _list_styles(args)
+    if args.command == "prosody":
+        return _prosody(args)
     if args.command == "evaluate":
         return _evaluate(args)
     if args.command == "eval":

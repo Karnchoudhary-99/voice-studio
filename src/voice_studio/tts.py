@@ -110,6 +110,10 @@ class Segment:
     duration_s: float
     formants: tuple[float, float, float]
     f0_factor: float
+    # Relative loudness of this segment (1.0 = as planned). Prosody
+    # transfer sets it from the source recording's energy contour;
+    # plain synthesis leaves it at 1.0.
+    energy: float = 1.0
 
 
 def _sentence_ends(text: str) -> list[int]:
@@ -204,7 +208,7 @@ def _render_segment(
         smoothed = np.convolve(noise, np.ones(8) / 8.0, mode="same")
         burst = (noise - smoothed) * 0.35
         envelope = np.minimum(1.0, t / 0.01) * np.exp(-2.0 * t / max(t[-1], 1e-6))
-        return burst * envelope
+        return burst * envelope * segment.energy
     harmonics = np.arange(1, N_HARMONICS + 1, dtype=np.float64)
     freqs = harmonics * f0
     weights = formant_weight(freqs, segment.formants) / harmonics
@@ -216,7 +220,33 @@ def _render_segment(
         # Consonants are shorter and quieter than vowels.
         voiced *= 0.55
     envelope = np.minimum(1.0, t / 0.01) * np.exp(-1.5 * t / max(t[-1], 1e-6))
-    return voiced * envelope
+    return voiced * envelope * segment.energy
+
+
+def render_segments(
+    segments: list[Segment],
+    adapted: SpeakerSpec,
+    seed: int,
+    sample_rate: int,
+    pitch_shift: float = 1.0,
+) -> np.ndarray:
+    """Render a segment plan into float32 samples.
+
+    Shared by :func:`speak` and by prosody transfer
+    (:mod:`voice_studio.prosody`), so both render the same way: each
+    segment gets a little deterministic pitch wander, and
+    ``pitch_shift`` moves the whole voice by a constant factor
+    (a speaking style's semitone shift).
+    """
+    rng = np.random.default_rng(seed)
+    parts: list[np.ndarray] = []
+    for segment in segments:
+        # A little deterministic per-segment pitch wander, like the
+        # syllable drift in synthesize_utterance.
+        wander = float(rng.uniform(0.97, 1.03))
+        f0 = adapted.base_f0 * pitch_shift * segment.f0_factor * wander
+        parts.append(_render_segment(segment, f0, rng, sample_rate))
+    return np.concatenate(parts).astype(np.float32)
 
 
 @dataclass
@@ -258,19 +288,12 @@ def speak(
     style = parse_style(style)
     adapted = adapt_speaker_spec(base_spec, model, seed=seed, sample_rate=sample_rate)
     segments = plan_segments(normalised, adapted, style=style)
-    rng = np.random.default_rng(seed)
     # The style's pitch shift moves the whole voice by semitones.
     pitch_shift = 2.0 ** (style.pitch_shift_semitones / 12.0)
-    parts: list[np.ndarray] = []
-    for segment in segments:
-        # A little deterministic per-segment pitch wander, like the
-        # syllable drift in synthesize_utterance.
-        wander = float(rng.uniform(0.97, 1.03))
-        f0 = adapted.base_f0 * pitch_shift * segment.f0_factor * wander
-        parts.append(_render_segment(segment, f0, rng, sample_rate))
+    samples = render_segments(segments, adapted, seed, sample_rate, pitch_shift)
     # Energy is a peak-level cue: the output peak tracks the style.
     peak = min(0.99, 0.9 * style.energy)
-    samples = peak_normalize(np.concatenate(parts).astype(np.float32), peak=peak)
+    samples = peak_normalize(samples, peak=peak)
     mean_f0, _ = measure_voice(samples, sample_rate)
     similarity = float(cosine_similarity(embed_samples(samples, sample_rate), model.embedding))
     return SpeakResult(

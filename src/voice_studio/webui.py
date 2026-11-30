@@ -9,8 +9,8 @@ another API client.
   reference-quality verdict) and save it to the library.
 - **Library** — list the saved voices, pick one to speak/clone/verify
   with.
-- **Speak** — type text, pick a style, hear the cloned voice in the
-  browser and download the WAV.
+- **Speak** — type text, pick a style, optionally parse it as SSML
+  markup, hear the cloned voice in the browser and download the WAV.
 - **Clone** — reshape a recording into the selected voice.
 - **Verify** — check a clip against the selected voice.
 
@@ -100,6 +100,10 @@ library, or analyse a new reference first.</p>
     <div>
       <label for="speak-seed">Seed</label>
       <input id="speak-seed" type="text" value="0">
+    </div>
+    <div>
+      <label for="speak-ssml">SSML markup</label>
+      <label><input id="speak-ssml" type="checkbox"> Parse text as SSML</label>
     </div>
   </div>
   <button id="speak-btn" type="button">Speak</button>
@@ -274,11 +278,12 @@ $("speak-btn").addEventListener("click", async () => {
       text: text,
       style: $("speak-style").value,
       seed: seed,
+      ssml: $("speak-ssml").checked,
     });
     showAudio("speak-out", "speak-audio", "speak-download", data.wav_base64,
       "speak-result", {
         duration_s: data.duration_s, mean_f0: data.mean_f0,
-        similarity: data.similarity, style: data.style,
+        similarity: data.similarity, style: data.style, ssml: data.ssml,
       });
     setStatus(
       "Spoke " + data.n_words + " words in " + data.duration_s.toFixed(1)

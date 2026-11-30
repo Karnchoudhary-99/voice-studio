@@ -620,8 +620,10 @@ The API also serves a browser page at `GET /` — open
 `http://127.0.0.1:8000/` after `voice-studio serve` and the whole
 studio is clickable: analyse a reference WAV (with its quality
 verdict), save the voice to the library, pick a voice, speak text in
-it with any of the six styles, clone a recording, or verify a clip —
-with audio playback and WAV download in the page.
+it with any of the six styles (or tick "Parse text as SSML" to steer
+the delivery with break/emphasis/prosody/say-as markup), clone a
+recording, or verify a clip — with audio playback and WAV download
+in the page.
 
 The page is a single self-contained HTML file
 (`src/voice_studio/webui.py`): plain HTML/CSS/JS, no build step, no

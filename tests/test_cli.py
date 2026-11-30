@@ -500,3 +500,47 @@ def test_cli_styles_lists_styles(capsys):
     out = capsys.readouterr().out
     for name in ("neutral", "happy", "excited", "sad", "angry", "calm"):
         assert name in out
+
+
+def test_cli_speak_ssml_flag(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    capsys.readouterr()
+    out_path = tmp_path / "ssml.wav"
+    assert (
+        main(
+            [
+                "speak",
+                str(profile_path),
+                'Wait <break time="500ms"/> now.',
+                "--out",
+                str(out_path),
+                "--ssml",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "SSML markup parsed" in out
+    assert out_path.exists()
+
+
+def test_cli_speak_ssml_bad_markup_returns_error(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    assert (
+        main(
+            [
+                "speak",
+                str(profile_path),
+                "<emphasis>oops</prosody>",
+                "--out",
+                str(tmp_path / "x.wav"),
+                "--ssml",
+            ]
+        )
+        == 2
+    )
+    assert "mismatched closing tag" in capsys.readouterr().err

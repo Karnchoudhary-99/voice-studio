@@ -20,6 +20,7 @@ Task types:
 
 - ``speak`` — speak ``text`` in a cloned voice; writes a WAV.
   Optional ``"style"`` picks a speaking style (default neutral).
+  Optional ``"ssml": true`` parses ``text`` as SSML-lite markup.
 - ``clone`` — reshape base recording ``wav`` toward a voice; writes a WAV.
 - ``analyze`` — analyse one or more reference clips into a profile; writes JSON.
 - ``evaluate`` — score a WAV against a voice; writes a Markdown report
@@ -119,6 +120,8 @@ def _validate_task(raw: object, index: int) -> BatchTask:
         raise ValueError(f"job {index} (speak): 'text' must be a string")
     if kind == "speak" and "style" in raw and not isinstance(raw["style"], str):
         raise ValueError(f"job {index} (speak): 'style' must be a style name string")
+    if kind == "speak" and "ssml" in raw and not isinstance(raw["ssml"], bool):
+        raise ValueError(f"job {index} (speak): 'ssml' must be a boolean")
     if kind == "analyze" and not isinstance(raw["wav"], (str, list)):
         raise ValueError(f"job {index} (analyze): 'wav' must be a path or a list of paths")
     return BatchTask(index=index, kind=kind, fields=dict(raw))
@@ -325,6 +328,7 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
         VoiceModel.from_profile(profile),
         seed=int(task.get("seed", 0)),
         style=task.get("style", "neutral"),
+        ssml=task.get("ssml", False),
     )
     write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
     return TaskResult(
@@ -334,6 +338,7 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
         summary=(
             f"spoke {result.n_words} words in {profile.name!r} "
             f"({result.duration_s:.1f}s, {result.style} style, "
+            f"{'SSML, ' if result.ssml else ''}"
             f"similarity {result.similarity:.3f})"
         ),
         out=out_path,

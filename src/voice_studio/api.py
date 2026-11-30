@@ -14,9 +14,11 @@ can be driven from another process, a web page, or a curl tour:
 - ``POST /v1/compare`` — similarity between two reference clips.
 - ``POST /v1/clone`` — reshape a recording into a cloned voice.
 - ``POST /v1/speak`` — speak text in a cloned voice, with an optional
-  speaking style (``"style"``: neutral/happy/excited/sad/angry/calm) and
-  an optional prosody source (``"prosody"``: base64 WAV whose pitch +
-  energy contour the delivery borrows).
+  speaking style (``"style"``: neutral/happy/excited/sad/angry/calm),
+  optional SSML-lite markup (``"ssml"``: true — break, emphasis,
+  prosody, say-as) or an optional prosody source recording
+  (``"prosody"``: base64 WAV). SSML and prosody cannot combine: both
+  steer delivery, so the request is rejected instead of guessing.
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
 - ``POST /v1/verify`` — accept/reject a clip against a claimed voice.
 
@@ -360,8 +362,14 @@ class VoiceStudioApi:
             style = parse_style(style_name)
         except ValueError as exc:
             raise ApiError(400, str(exc)) from exc
+        ssml = data.get("ssml", False)
+        if not isinstance(ssml, bool):
+            raise ApiError(400, "field 'ssml' must be a boolean")
+        has_prosody = "prosody" in data and data["prosody"] is not None
+        if ssml and has_prosody:
+            raise ApiError(400, "fields 'ssml' and 'prosody' cannot be combined")
         model = VoiceModel.from_profile(profile)
-        if "prosody" in data and data["prosody"] is not None:
+        if has_prosody:
             source_samples, source_rate = _wav_field(data, "prosody")
             result = speak_with_prosody(
                 text,
@@ -371,7 +379,7 @@ class VoiceStudioApi:
                 style=style,
             )
         else:
-            result = speak(text, model, seed=seed, style=style)
+            result = speak(text, model, seed=seed, style=style, ssml=ssml)
         return Response(
             200,
             {
@@ -384,6 +392,7 @@ class VoiceStudioApi:
                 "target_f0": model.mean_f0,
                 "similarity": result.similarity,
                 "style": result.style,
+                "ssml": result.ssml,
                 "prosody": "prosody" in data and data["prosody"] is not None,
                 "voice": describe_model(model),
             },

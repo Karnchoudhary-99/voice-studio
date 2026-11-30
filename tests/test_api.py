@@ -399,3 +399,50 @@ def test_speak_prosody_invalid_base64_is_400(api, alice):
         api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "prosody": "not-base64!!"}
     )
     assert response.status == 400
+
+
+def test_speak_ssml_break_lengthens_audio(api, alice):
+    plain = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Wait for it. Now go."})
+    marked = _call(
+        api,
+        "POST",
+        "/v1/speak",
+        {"profile": alice, "text": 'Wait for it. <break time="1s"/> Now go.', "ssml": True},
+    )
+    assert plain.status == 200 and marked.status == 200
+    assert marked.payload["ssml"] is True
+    assert plain.payload["ssml"] is False
+    assert marked.payload["duration_s"] > plain.payload["duration_s"] + 0.8
+    assert marked.payload["similarity"] > 0.7
+
+
+def test_speak_ssml_bad_markup_is_400(api, alice):
+    response = _call(
+        api,
+        "POST",
+        "/v1/speak",
+        {"profile": alice, "text": "<emphasis>oops</prosody>", "ssml": True},
+    )
+    assert response.status == 400
+    assert "mismatched closing tag" in response.payload["error"]
+
+
+def test_speak_ssml_non_boolean_is_400(api, alice):
+    response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "ssml": "yes"})
+    assert response.status == 400
+
+
+def test_speak_ssml_and_prosody_together_is_400(api, alice):
+    response = _call(
+        api,
+        "POST",
+        "/v1/speak",
+        {
+            "profile": alice,
+            "text": "Hi.",
+            "ssml": True,
+            "prosody": _wav_b64(_utterance(SPEAKER_B, seed=2)),
+        },
+    )
+    assert response.status == 400
+    assert "cannot be combined" in response.payload["error"]

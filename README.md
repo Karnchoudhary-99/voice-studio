@@ -24,6 +24,7 @@ reference recording, then speak any text in that voice.
 - [x] Speaking styles (happy/excited/sad/angry/calm delivery: pitch, tempo, energy, pauses)
 - [x] Web UI (browser page at `/`: analyse, library, speak, clone, verify — no build step, no CDN)
 - [x] Prosody transfer (borrow a recording's pitch + energy contour for a spoken line)
+- [x] SSML-lite markup (break, emphasis, prosody, say-as, s/p: steer delivery inside the text)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 
 ## Design
@@ -263,6 +264,44 @@ pitch barely moves (190 → 191 Hz), and similarity to B stays 0.900
 is still the planner's own, so a fast source does not make the output
 fast, and sources under 0.5 s or with too little voiced speech are
 refused rather than transferred badly.
+
+### SSML-lite markup
+
+Styles and prosody transfer steer delivery from outside the text;
+SSML steers it from inside. Pass `--ssml` to `voice-studio speak`
+(or `"ssml": true` on `POST /v1/speak`, or `"ssml": true` on a batch
+speak task) and the text is parsed as a small, safe subset of SSML:
+
+```bash
+voice-studio speak bob.json --ssml --out spoken.wav \
+  "Wait for it. <break time=\"1s\"/> <emphasis level=\"strong\">Now</emphasis> go. \
+   The code is <say-as interpret-as=\"digits\">123</say-as>."
+```
+
+- `<break time="500ms"/>` or `<break strength="strong"/>` — a pause
+  (weak 0.25 s, medium 0.5 s, strong 1.0 s, x-strong 1.5 s; a bare
+  `<break/>` is medium).
+- `<emphasis level="strong|moderate|reduced">…</emphasis>` — louder
+  (and slightly higher) for strong, quieter for reduced.
+- `<prosody rate="slow|fast" pitch="+2st">…</prosody>` — tempo and
+  pitch for the enclosed text (`rate` also takes `x-slow`/`x-fast`
+  or a percentage like `120%`; `pitch` takes semitones or
+  `high`/`low`/`medium`).
+- `<say-as interpret-as="digits|characters">…</say-as>` — spell digits
+  one by one (`123` → "one two three") or spell characters.
+- `<s>…</s>` / `<p>…</p>` — a sentence / paragraph pause follows.
+
+Unknown, mismatched or unclosed tags and bad attribute values raise
+an error instead of being silently dropped, so a markup typo cannot
+quietly change the read — and SSML and a prosody source cannot be
+combined in one request (both steer delivery). Measured on speaker B
+(full table in `docs/ssml-baseline.md`, demo in
+`examples/ssml_demo.py`): a 1 s break adds 0.94 s, fast vs slow
+prosody reads 1.74 s vs 2.72 s at the same pitch, `+4st` reads at
+224 Hz as designed, emphasis lifts the word's within-clip contrast
+from 1.42x to 1.86x, and similarity never drops below 0.86. Honest
+limit: the sentence contour restarts at each run boundary, so a
+break or a markup change resets the melody mid-sentence.
 
 ## Voice library
 
@@ -581,8 +620,10 @@ The API also serves a browser page at `GET /` — open
 `http://127.0.0.1:8000/` after `voice-studio serve` and the whole
 studio is clickable: analyse a reference WAV (with its quality
 verdict), save the voice to the library, pick a voice, speak text in
-it with any of the six styles, clone a recording, or verify a clip —
-with audio playback and WAV download in the page.
+it with any of the six styles (or tick "Parse text as SSML" to steer
+the delivery with break/emphasis/prosody/say-as markup), clone a
+recording, or verify a clip — with audio playback and WAV download
+in the page.
 
 The page is a single self-contained HTML file
 (`src/voice_studio/webui.py`): plain HTML/CSS/JS, no build step, no

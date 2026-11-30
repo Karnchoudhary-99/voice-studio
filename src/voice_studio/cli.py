@@ -136,6 +136,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="neutral",
         help="Speaking style: neutral, happy, excited, sad, angry or calm (default neutral).",
     )
+    speak.add_argument(
+        "--ssml",
+        action="store_true",
+        help="Parse the text as SSML-lite markup (break, emphasis, prosody, say-as).",
+    )
 
     subparsers.add_parser("styles", help="List the speaking styles (for `speak --style`).")
 
@@ -514,13 +519,15 @@ def _speak(args: argparse.Namespace) -> int:
         return 2
     model = VoiceModel.from_profile(profile)
     try:
-        result = speak(args.text, model, seed=args.seed, style=args.style)
+        result = speak(args.text, model, seed=args.seed, style=args.style, ssml=args.ssml)
     except (ValueError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     write_wav(args.out, result.samples, TARGET_SAMPLE_RATE)
     print(describe_model(model))
     print(f"Speaking ({result.n_words} words, {result.duration_s:.1f}s): {result.text!r}")
+    if args.ssml:
+        print("SSML markup parsed (break, emphasis, prosody, say-as).")
     print(f"Style: {result.style}")
     print(f"Pitch: {result.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
     print(f"Similarity to reference voice: {result.similarity:.3f}")

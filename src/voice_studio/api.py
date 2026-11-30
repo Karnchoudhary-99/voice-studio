@@ -52,8 +52,8 @@ from voice_studio.audio import (
     write_wav_bytes,
 )
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
-from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.effects import parse_effects
+from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry

@@ -50,8 +50,8 @@ from dataclasses import dataclass, field
 from voice_studio.analyze import SpeakerProfile, analyze_reference, analyze_references
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
 from voice_studio.clone import VoiceModel, clone_voice
-from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.effects import parse_effects
+from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_file
 from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary

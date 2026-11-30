@@ -19,8 +19,8 @@ from voice_studio.batch import (
     write_result_json,
 )
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
-from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.effects import parse_effects
+from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import (
     CaseEvaluation,
     EvalCase,

@@ -134,3 +134,16 @@ def test_non_string_raises_type_error():
 def test_over_long_input_raises():
     with pytest.raises(ValueError):
         parse_ssml("a" * 2001)
+
+
+def test_punctuation_after_closing_tag_is_kept():
+    # The period after </say-as> is its own text chunk; it must
+    # survive as a pause run instead of being dropped.
+    runs = parse_ssml("Code <say-as interpret-as=\"digits\">123</say-as>.")
+    assert runs[-1].text == "."
+    runs = parse_ssml("<emphasis level=\"strong\">Listen</emphasis>, now.")
+    # The comma rides along with the following words in one chunk.
+    assert runs[1].text == ", now."
+    # A lone trailing comma is its own run.
+    runs = parse_ssml("<emphasis level=\"strong\">Listen</emphasis>,")
+    assert runs[-1].text == ","

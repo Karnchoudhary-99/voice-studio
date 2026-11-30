@@ -193,11 +193,17 @@ def _say_as_transform(text: str, attrs: dict[str, str]) -> str:
 
 
 def _normalise_chunk(text: str) -> str:
-    """Normalise one markup text chunk; ``""`` when nothing is speakable."""
+    """Normalise one markup text chunk; ``""`` when nothing is speakable.
+
+    A chunk that is only sentence punctuation (``.``, ``,`` …) keeps
+    the punctuation: it still plans a pause, so ``</emphasis>,`` does
+    not silently lose its comma pause.
+    """
     try:
         return normalize_text(text)
     except ValueError:
-        return ""
+        punctuation = re.sub(r"[^.,?!]", "", text)
+        return punctuation if punctuation else ""
 
 
 # --- Parser --------------------------------------------------------------

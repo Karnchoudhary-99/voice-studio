@@ -20,6 +20,7 @@ from voice_studio.batch import (
 )
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.effects import parse_effects
 from voice_studio.eval import (
     CaseEvaluation,
     EvalCase,
@@ -150,6 +151,13 @@ def build_parser() -> argparse.ArgumentParser:
     speak.add_argument(
         "--lexicon",
         help="Pronunciation lexicon JSON file (word -> spoken spelling).",
+    )
+    speak.add_argument(
+        "--effect",
+        action="append",
+        default=[],
+        help="Audio effect to apply, repeatable: echo, reverb, fade, loudness, "
+        "optionally with parameters (e.g. --effect reverb:mix=0.4).",
     )
 
     subparsers.add_parser("styles", help="List the speaking styles (for `speak --style`).")
@@ -552,10 +560,21 @@ def _speak(args: argparse.Namespace) -> int:
     lexicon = _load_lexicon_arg(args.lexicon)
     if args.lexicon is not None and lexicon is None:
         return 2
+    try:
+        effects = parse_effects(args.effect)
+    except (ValueError, TypeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     model = VoiceModel.from_profile(profile)
     try:
         result = speak(
-            args.text, model, seed=args.seed, style=args.style, ssml=args.ssml, lexicon=lexicon
+            args.text,
+            model,
+            seed=args.seed,
+            style=args.style,
+            ssml=args.ssml,
+            lexicon=lexicon,
+            effects=effects,
         )
     except (ValueError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -567,6 +586,8 @@ def _speak(args: argparse.Namespace) -> int:
         print("SSML markup parsed (break, emphasis, prosody, say-as).")
     if lexicon is not None and len(lexicon) > 0:
         print(f"Pronunciation lexicon applied ({len(lexicon)} entries).")
+    if result.effects:
+        print(f"Audio effects applied: {', '.join(result.effects)}.")
     print(f"Style: {result.style}")
     print(f"Pitch: {result.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
     print(f"Similarity to reference voice: {result.similarity:.3f}")

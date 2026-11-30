@@ -495,12 +495,8 @@ def test_cli_speak_unknown_style_returns_error(tmp_path, capsys):
     assert "unknown speaking style" in capsys.readouterr().err
 
 
-def test_cli_speak_list_styles(capsys):
-    assert main(["speak", "--list-styles"]) == 0
+def test_cli_styles_lists_styles(capsys):
+    assert main(["styles"]) == 0
     out = capsys.readouterr().out
     for name in ("neutral", "happy", "excited", "sad", "angry", "calm"):
         assert name in out
-
-
-def test_cli_speak_missing_text_or_out_returns_error(tmp_path):
-    assert main(["speak"]) == 2

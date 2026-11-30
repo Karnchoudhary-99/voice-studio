@@ -216,7 +216,7 @@ it speaks (pitch, tempo, energy, pauses), never *whose* voice it is:
 
 ```bash
 # List the styles, then speak one line happily:
-voice-studio speak --list-styles
+voice-studio styles
 voice-studio speak bob.json "Hello world!" --out happy.wav --style happy
 ```
 

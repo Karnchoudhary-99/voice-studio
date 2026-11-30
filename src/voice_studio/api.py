@@ -17,7 +17,9 @@ can be driven from another process, a web page, or a curl tour:
   speaking style (``"style"``: neutral/happy/excited/sad/angry/calm),
   optional SSML-lite markup (``"ssml"``: true — break, emphasis,
   prosody, say-as), an optional pronunciation lexicon (``"lexicon"``:
-  word -> spoken spelling) or an optional prosody source recording
+  word -> spoken spelling), optional audio effects (``"effects"``:
+  echo/reverb/fade/loudness, each a name string or an object with
+  ``"params"``) or an optional prosody source recording
   (``"prosody"``: base64 WAV). SSML and prosody cannot combine: both
   steer delivery, so the request is rejected instead of guessing.
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
@@ -50,6 +52,7 @@ from voice_studio.audio import (
     write_wav_bytes,
 )
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
+from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.lexicon import Lexicon
@@ -376,9 +379,19 @@ class VoiceStudioApi:
                 lexicon = Lexicon(entries=raw_lexicon)
             except (ValueError, TypeError) as exc:
                 raise ApiError(400, f"field 'lexicon' is invalid: {exc}") from exc
+        effects = []
+        if "effects" in data and data["effects"] is not None:
+            try:
+                effects = parse_effects(data["effects"])
+            except (ValueError, TypeError) as exc:
+                raise ApiError(400, f"field 'effects' is invalid: {exc}") from exc
         has_prosody = "prosody" in data and data["prosody"] is not None
         if ssml and has_prosody:
             raise ApiError(400, "fields 'ssml' and 'prosody' cannot be combined")
+        if has_prosody and effects:
+            # speak_with_prosody renders its own pipeline, so effects
+            # would be silently dropped — refuse instead of lying.
+            raise ApiError(400, "fields 'prosody' and 'effects' cannot be combined")
         model = VoiceModel.from_profile(profile)
         if has_prosody:
             source_samples, source_rate = _wav_field(data, "prosody")
@@ -390,7 +403,9 @@ class VoiceStudioApi:
                 style=style,
             )
         else:
-            result = speak(text, model, seed=seed, style=style, ssml=ssml, lexicon=lexicon)
+            result = speak(
+                text, model, seed=seed, style=style, ssml=ssml, lexicon=lexicon, effects=effects
+            )
         return Response(
             200,
             {
@@ -405,6 +420,7 @@ class VoiceStudioApi:
                 "style": result.style,
                 "ssml": result.ssml,
                 "lexicon_entries": len(lexicon.entries) if lexicon is not None else 0,
+                "effects": [spec.name for spec in effects],
                 "prosody": "prosody" in data and data["prosody"] is not None,
                 "voice": describe_model(model),
             },

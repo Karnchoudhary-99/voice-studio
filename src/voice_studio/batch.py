@@ -22,6 +22,8 @@ Task types:
   Optional ``"style"`` picks a speaking style (default neutral).
   Optional ``"ssml": true`` parses ``text`` as SSML-lite markup.
   Optional ``"lexicon"`` is a word -> spoken spelling object.
+  Optional ``"effects"`` is a list of effect names or objects
+  (echo/reverb/fade/loudness).
 - ``clone`` — reshape base recording ``wav`` toward a voice; writes a WAV.
 - ``analyze`` — analyse one or more reference clips into a profile; writes JSON.
 - ``evaluate`` — score a WAV against a voice; writes a Markdown report
@@ -48,6 +50,7 @@ from dataclasses import dataclass, field
 from voice_studio.analyze import SpeakerProfile, analyze_reference, analyze_references
 from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resample, write_wav
 from voice_studio.clone import VoiceModel, clone_voice
+from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_file
 from voice_studio.lexicon import Lexicon
@@ -131,6 +134,11 @@ def _validate_task(raw: object, index: int) -> BatchTask:
             Lexicon(entries=raw["lexicon"])
         except (ValueError, TypeError) as exc:
             raise ValueError(f"job {index} (speak): 'lexicon' is invalid: {exc}") from exc
+    if kind == "speak" and "effects" in raw and raw["effects"] is not None:
+        try:
+            parse_effects(raw["effects"])
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"job {index} (speak): 'effects' is invalid: {exc}") from exc
     if kind == "analyze" and not isinstance(raw["wav"], (str, list)):
         raise ValueError(f"job {index} (analyze): 'wav' must be a path or a list of paths")
     return BatchTask(index=index, kind=kind, fields=dict(raw))
@@ -341,6 +349,7 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
         style=task.get("style", "neutral"),
         ssml=task.get("ssml", False),
         lexicon=lexicon,
+        effects=parse_effects(task.get("effects")),
     )
     write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
     return TaskResult(
@@ -351,6 +360,7 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
             f"spoke {result.n_words} words in {profile.name!r} "
             f"({result.duration_s:.1f}s, {result.style} style, "
             f"{'SSML, ' if result.ssml else ''}"
+            f"{'effects ' + ', '.join(result.effects) + ', ' if result.effects else ''}"
             f"similarity {result.similarity:.3f})"
         ),
         out=out_path,

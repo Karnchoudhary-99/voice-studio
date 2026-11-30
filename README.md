@@ -26,6 +26,7 @@ reference recording, then speak any text in that voice.
 - [x] Prosody transfer (borrow a recording's pitch + energy contour for a spoken line)
 - [x] SSML-lite markup (break, emphasis, prosody, say-as, s/p: steer delivery inside the text)
 - [x] Pronunciation lexicon (word/phrase -> spoken spelling, for names, acronyms and loanwords)
+- [x] Audio effects (echo, Schroeder reverb, fades, loudness normalisation for rendered speech)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 
 ## Design
@@ -334,6 +335,32 @@ table in `docs/lexicon-baseline.md`, demo in
 `examples/lexicon_demo.py`): the four-entry lexicon rewrites the
 spoken text, the audio runs 5.66 s vs 5.19 s plain, and similarity
 stays at 0.931 vs 0.921 — the voice is unchanged, only the words are.
+
+### Audio effects
+
+Spoken output is dry by design; a small post-processing chain makes
+a line sound finished — an echo for a cavernous announcement, a
+touch of reverb for warmth, fades so a clip does not start or end
+with a click, and loudness normalisation so clips from different
+voices sit at the same level:
+
+```bash
+voice-studio speak alice.json "Hello, Mars." --out mars.wav \
+  --effect fade --effect "reverb:mix=0.4,room=0.7" --effect echo
+```
+
+Effects apply in the order given (each `--effect` is a name, or
+`name:k=v,...` with parameters) and the chain is peak-capped at
+0.99, so no effect can clip. The API takes the same chain on
+`POST /v1/speak` (`"effects": ["echo", {"name": "reverb", "params":
+{"mix": 0.4}}]`) and batch speak tasks take an `"effects"` list;
+prosody + effects is refused with 400, because the prosody path
+renders separately and would silently drop them. Measured on
+speaker B (full table in `docs/effects-baseline.md`, demo in
+`examples/effects_demo.py`): echo adds a 0.75 s tail (4.29 s ->
+5.04 s), reverb and loudness leave the length alone, loudness
+targets RMS so the peak drops to 0.83, and similarity stays
+0.92–0.96 across every chain.
 
 ## Voice library
 

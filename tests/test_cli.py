@@ -544,3 +544,47 @@ def test_cli_speak_ssml_bad_markup_returns_error(tmp_path, capsys):
         == 2
     )
     assert "mismatched closing tag" in capsys.readouterr().err
+
+
+def test_cli_lexicon_add_list_remove(tmp_path, capsys):
+    store = tmp_path / "lex.json"
+    assert main(["lexicon", "--path", str(store), "add", "SQL", "sequel"]) == 0
+    assert main(["lexicon", "--path", str(store), "list"]) == 0
+    assert "sql -> sequel" in capsys.readouterr().out
+    assert main(["lexicon", "--path", str(store), "remove", "sql"]) == 0
+    assert main(["lexicon", "--path", str(store), "list"]) == 0
+    assert "empty" in capsys.readouterr().out
+
+
+def test_cli_lexicon_add_invalid_returns_error(tmp_path, capsys):
+    store = tmp_path / "lex.json"
+    assert main(["lexicon", "--path", str(store), "add", "SQL", "123"]) == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_cli_lexicon_export_import_round_trip(tmp_path, capsys):
+    store = tmp_path / "lex.json"
+    exported = tmp_path / "exported.json"
+    assert main(["lexicon", "--path", str(store), "add", "SQL", "sequel"]) == 0
+    assert main(["lexicon", "--path", str(store), "export", str(exported)]) == 0
+    assert json.loads(exported.read_text())["entries"] == {"sql": "sequel"}
+    assert main(["lexicon", "--path", str(store), "remove", "sql"]) == 0
+    assert main(["lexicon", "--path", str(store), "import", str(exported)]) == 0
+    assert main(["lexicon", "--path", str(store), "list"]) == 0
+    assert "sql -> sequel" in capsys.readouterr().out
+
+
+def test_cli_speak_with_lexicon(tmp_path, capsys):
+    wav = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    profile = tmp_path / "alice.json"
+    assert main(["analyze", wav, "--name", "alice", "--save", str(profile)]) == 0
+    lexicon = tmp_path / "lex.json"
+    lexicon.write_text(json.dumps({"version": 1, "entries": {"sql": "sequel"}}), encoding="utf-8")
+    out = tmp_path / "spoken.wav"
+    assert (
+        main(["speak", str(profile), "SQL", "--out", str(out), "--lexicon", str(lexicon)]) == 0
+    )
+    printed = capsys.readouterr().out
+    assert "'sequel'" in printed
+    assert "lexicon applied (1 entries)" in printed
+    assert out.exists()

@@ -169,9 +169,9 @@ def build_parser() -> argparse.ArgumentParser:
     lex_remove = lexicon_sub.add_parser("remove", help="Remove a lexicon entry.")
     lex_remove.add_argument("word", help="Word or phrase to remove.")
     lex_export = lexicon_sub.add_parser("export", help="Copy the lexicon to a JSON file.")
-    lex_export.add_argument("path", help="Destination JSON file.")
+    lex_export.add_argument("file", help="Destination JSON file.")
     lex_import = lexicon_sub.add_parser("import", help="Merge entries from a lexicon JSON file.")
-    lex_import.add_argument("path", help="Lexicon JSON file to import.")
+    lex_import.add_argument("file", help="Lexicon JSON file to import.")
     lex_import.add_argument(
         "--overwrite", action="store_true", help="Replace entries with the same words."
     )
@@ -635,15 +635,15 @@ def _lexicon_cmd(args: argparse.Namespace) -> int:
         return 0
     if args.lexicon_command == "export":
         lexicon = _read_lexicon_store(args)
-        save_lexicon(lexicon, args.path)
-        print(f"Exported {len(lexicon)} entries to {args.path}")
+        save_lexicon(lexicon, args.file)
+        print(f"Exported {len(lexicon)} entries to {args.file}")
         return 0
     if args.lexicon_command == "import":
         lexicon = _read_lexicon_store(args)
         try:
-            incoming = load_lexicon(args.path)
+            incoming = load_lexicon(args.file)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            print(f"error: cannot load lexicon {args.path!r}: {exc}", file=sys.stderr)
+            print(f"error: cannot load lexicon {args.file!r}: {exc}", file=sys.stderr)
             return 2
         added = replaced = 0
         for word, spelling in incoming.entries.items():

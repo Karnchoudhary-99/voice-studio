@@ -411,3 +411,27 @@ def test_load_job_file_rejects_non_boolean_ssml(tmp_path):
     )
     with pytest.raises(ValueError, match="'ssml' must be a boolean"):
         load_job_file(path)
+
+
+def test_run_batch_speak_with_lexicon(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "I know SQL.", "out": "sql.wav", "lexicon": {"sql": "sequel"}}],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.n_ok == 1
+    # "i know sequel." is three words; without the lexicon it would be two.
+    assert "spoke 3 words" in result.results[0].summary
+    assert (tmp_path / "out" / "sql.wav").exists()
+
+
+def test_load_job_file_rejects_bad_speak_lexicon(tmp_path):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hi.", "out": "x.wav", "lexicon": {"sql": "123"}}],
+    )
+    with pytest.raises(ValueError, match="'lexicon' is invalid"):
+        load_job_file(path)

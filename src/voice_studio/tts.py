@@ -30,6 +30,7 @@ import numpy as np
 from voice_studio.audio import TARGET_SAMPLE_RATE, peak_normalize
 from voice_studio.clone import VoiceModel, adapt_speaker_spec, measure_voice
 from voice_studio.embedding import cosine_similarity, embed_samples
+from voice_studio.style import StylePreset, parse_style
 from voice_studio.synth import N_HARMONICS, SPEAKER_A, SpeakerSpec, formant_weight
 
 # --- Text normalisation ------------------------------------------------
@@ -116,7 +117,11 @@ def _sentence_ends(text: str) -> list[int]:
     return [i for i, ch in enumerate(text) if ch in ".?!"]
 
 
-def plan_segments(text: str, spec: SpeakerSpec) -> list[Segment]:
+def plan_segments(
+    text: str,
+    spec: SpeakerSpec,
+    style: StylePreset | str | None = None,
+) -> list[Segment]:
     """Turn normalised text into a timed segment plan.
 
     Each letter becomes a segment (vowels longer, fricatives noisy),
@@ -124,22 +129,32 @@ def plan_segments(text: str, spec: SpeakerSpec) -> list[Segment]:
     a long one. The pitch contour is sentence-level: a declarative
     sentence drifts down to 0.85x by its final vowel, a question
     rises to 1.25x, and the contour is flat (1.0) for exclamations.
+
+    A style (see :mod:`voice_studio.style`) reshapes the plan without
+    touching the voice: ``tempo`` divides every duration, ``pause_scale``
+    stretches the comma/sentence pauses, and ``pitch_range`` scales
+    the contour's deviation from 1.0 — so ``neutral`` leaves the plan
+    exactly as it was before styles existed.
     """
     normalised = normalize_text(text)
+    style = parse_style(style)
     ends = _sentence_ends(normalised)
     segments: list[Segment] = []
     # Position of each character inside its sentence, for the contour.
     sentence_start = 0
     for index, ch in enumerate(normalised):
         if ch in ".?!":
-            segments.append(Segment("pause", ch, SENTENCE_PAUSE, spec.formants, 1.0))
+            duration = SENTENCE_PAUSE * style.pause_scale / style.tempo
+            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
             sentence_start = index + 1
             continue
         if ch == ",":
-            segments.append(Segment("pause", ch, COMMA_PAUSE, spec.formants, 1.0))
+            duration = COMMA_PAUSE * style.pause_scale / style.tempo
+            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
             continue
         if ch == " ":
-            segments.append(Segment("pause", ch, WORD_GAP, spec.formants, 1.0))
+            duration = WORD_GAP / style.tempo
+            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
             continue
         # Pitch contour: where are we inside the current sentence?
         sentence_end = next((e for e in ends if e >= index), len(normalised))
@@ -152,16 +167,19 @@ def plan_segments(text: str, spec: SpeakerSpec) -> list[Segment]:
             f0_factor = 1.0 - 0.15 * progress
         else:
             f0_factor = 1.0
+        # A style widens or flattens the contour around 1.0.
+        f0_factor = 1.0 + (f0_factor - 1.0) * style.pitch_range
         if ch in VOWEL_FORMANTS:
             f1, f2 = VOWEL_FORMANTS[ch]
             formants = (f1, f2, spec.formants[2])
-            segments.append(Segment("vowel", ch, VOWEL_DURATION, formants, f0_factor))
+            duration = VOWEL_DURATION / style.tempo
+            segments.append(Segment("vowel", ch, duration, formants, f0_factor))
         elif ch in FRICATIVES:
-            segments.append(Segment("fricative", ch, FRICATIVE_DURATION, spec.formants, f0_factor))
+            duration = FRICATIVE_DURATION / style.tempo
+            segments.append(Segment("fricative", ch, duration, spec.formants, f0_factor))
         else:
-            segments.append(
-                Segment("voiced", ch, VOICED_CONSONANT_DURATION, spec.formants, f0_factor)
-            )
+            duration = VOICED_CONSONANT_DURATION / style.tempo
+            segments.append(Segment("voiced", ch, duration, spec.formants, f0_factor))
     return segments
 
 
@@ -213,6 +231,7 @@ class SpeakResult:
     mean_f0: float
     similarity: float
     adapted_spec: SpeakerSpec
+    style: str = "neutral"
 
 
 def speak(
@@ -221,6 +240,7 @@ def speak(
     seed: int = 0,
     sample_rate: int = TARGET_SAMPLE_RATE,
     base_spec: SpeakerSpec = SPEAKER_A,
+    style: StylePreset | str | None = None,
 ) -> SpeakResult:
     """Speak ``text`` in ``model``'s cloned voice.
 
@@ -228,19 +248,29 @@ def speak(
     the segments with prosody, renders them, and measures the result
     against the model (mean F0 and embedding similarity). Raises
     ``ValueError`` for unspeakable or over-long text.
+
+    ``style`` (a name or a :class:`~voice_studio.style.StylePreset`)
+    changes the delivery — pitch shift, contour range, tempo, energy
+    and pauses — without changing whose voice it is; ``None`` speaks
+    neutral, exactly as before styles existed.
     """
     normalised = normalize_text(text)
+    style = parse_style(style)
     adapted = adapt_speaker_spec(base_spec, model, seed=seed, sample_rate=sample_rate)
-    segments = plan_segments(normalised, adapted)
+    segments = plan_segments(normalised, adapted, style=style)
     rng = np.random.default_rng(seed)
+    # The style's pitch shift moves the whole voice by semitones.
+    pitch_shift = 2.0 ** (style.pitch_shift_semitones / 12.0)
     parts: list[np.ndarray] = []
     for segment in segments:
         # A little deterministic per-segment pitch wander, like the
         # syllable drift in synthesize_utterance.
         wander = float(rng.uniform(0.97, 1.03))
-        f0 = adapted.base_f0 * segment.f0_factor * wander
+        f0 = adapted.base_f0 * pitch_shift * segment.f0_factor * wander
         parts.append(_render_segment(segment, f0, rng, sample_rate))
-    samples = peak_normalize(np.concatenate(parts).astype(np.float32))
+    # Energy is a peak-level cue: the output peak tracks the style.
+    peak = min(0.99, 0.9 * style.energy)
+    samples = peak_normalize(np.concatenate(parts).astype(np.float32), peak=peak)
     mean_f0, _ = measure_voice(samples, sample_rate)
     similarity = float(cosine_similarity(embed_samples(samples, sample_rate), model.embedding))
     return SpeakResult(
@@ -252,4 +282,5 @@ def speak(
         mean_f0=mean_f0,
         similarity=similarity,
         adapted_spec=adapted,
+        style=style.name,
     )

@@ -1,0 +1,346 @@
+"""Browser Web UI for Voice Cloning Studio — a single self-contained page.
+
+Served by the API at ``GET /`` (see :mod:`voice_studio.api`), the page
+drives the same JSON endpoints the CLI and curl tours use, so there is
+no second implementation of any studio operation: the browser is just
+another API client.
+
+- **Analyse** a reference WAV into a speaker profile (with the
+  reference-quality verdict) and save it to the library.
+- **Library** — list the saved voices, pick one to speak/clone/verify
+  with.
+- **Speak** — type text, pick a style, hear the cloned voice in the
+  browser and download the WAV.
+- **Clone** — reshape a recording into the selected voice.
+- **Verify** — check a clip against the selected voice.
+
+Everything is dependency-free: plain HTML/CSS/JS, no CDN, no build
+step. Audio travels as base64 WAV, exactly as the API documents.
+"""
+
+from __future__ import annotations
+
+WEBUI_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Cloning Studio</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2em auto;
+         padding: 0 1em; color: #222; line-height: 1.5; }
+  h1 { font-size: 1.6em; margin-bottom: 0.2em; }
+  h2 { font-size: 1.2em; border-bottom: 1px solid #ddd; padding-bottom: 0.2em; }
+  section { margin-bottom: 2em; }
+  label { display: block; margin: 0.5em 0 0.2em; font-weight: 600; }
+  input[type=text], textarea, select { width: 100%; box-sizing: border-box;
+    padding: 0.4em; font: inherit; }
+  textarea { min-height: 4em; }
+  button { padding: 0.5em 1em; font: inherit; cursor: pointer; margin-top: 0.6em; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .row { display: flex; gap: 0.5em; align-items: center; flex-wrap: wrap; }
+  .row > * { flex: 1 1 auto; }
+  #status { background: #f6f6f6; border: 1px solid #ddd; padding: 0.6em;
+    min-height: 1.5em; white-space: pre-wrap; }
+  #status.error { background: #fdecea; border-color: #e0a19a; }
+  #status.ok { background: #eaf6ec; border-color: #9cc79f; }
+  .voice { cursor: pointer; padding: 0.4em 0.6em; border: 1px solid #ddd;
+    margin: 0.3em 0; border-radius: 4px; }
+  .voice.selected { border-color: #2a7ae2; background: #eaf2fd; }
+  audio { width: 100%; margin-top: 0.6em; }
+  .muted { color: #666; font-size: 0.9em; }
+  pre { background: #f6f6f6; padding: 0.6em; overflow-x: auto; font-size: 0.85em; }
+</style>
+</head>
+<body>
+<h1>Voice Cloning Studio</h1>
+<p class="muted">Clone a voice from a short reference clip, then speak any
+text in it — all locally, through the studio API. Pick a voice from the
+library, or analyse a new reference first.</p>
+
+<div id="status" role="status">Ready.</div>
+
+<section id="library-section">
+  <h2>1. Library — pick a voice</h2>
+  <button id="refresh-voices" type="button">Refresh voices</button>
+  <div id="voices"><p class="muted">No voices loaded yet.</p></div>
+  <p class="muted">Selected voice: <strong id="selected-voice">none</strong></p>
+</section>
+
+<section id="analyze-section">
+  <h2>2. Analyse a reference clip</h2>
+  <label for="analyze-file">Reference WAV (3+ seconds works best)</label>
+  <input id="analyze-file" type="file" accept=".wav,audio/wav">
+  <label for="analyze-name">Voice name</label>
+  <input id="analyze-name" type="text" placeholder="alice">
+  <div class="row">
+    <label><input id="analyze-denoise" type="checkbox"> Denoise before analysing</label>
+  </div>
+  <button id="analyze-btn" type="button">Analyse</button>
+  <pre id="analyze-result" hidden></pre>
+  <button id="save-voice-btn" type="button" hidden>Save this voice to the library</button>
+</section>
+
+<section id="speak-section">
+  <h2>3. Speak text in the selected voice</h2>
+  <label for="speak-text">Text</label>
+  <textarea id="speak-text">Hello from the Voice Cloning Studio.</textarea>
+  <div class="row">
+    <div>
+      <label for="speak-style">Style</label>
+      <select id="speak-style">
+        <option value="neutral">neutral</option>
+        <option value="happy">happy</option>
+        <option value="excited">excited</option>
+        <option value="sad">sad</option>
+        <option value="angry">angry</option>
+        <option value="calm">calm</option>
+      </select>
+    </div>
+    <div>
+      <label for="speak-seed">Seed</label>
+      <input id="speak-seed" type="text" value="0">
+    </div>
+  </div>
+  <button id="speak-btn" type="button">Speak</button>
+  <div id="speak-out" hidden>
+    <audio id="speak-audio" controls></audio>
+    <p><a id="speak-download" download="spoken.wav">Download WAV</a></p>
+    <pre id="speak-result"></pre>
+  </div>
+</section>
+
+<section id="clone-section">
+  <h2>4. Clone a recording into the selected voice</h2>
+  <label for="clone-file">Source WAV</label>
+  <input id="clone-file" type="file" accept=".wav,audio/wav">
+  <button id="clone-btn" type="button">Clone</button>
+  <div id="clone-out" hidden>
+    <audio id="clone-audio" controls></audio>
+    <p><a id="clone-download" download="cloned.wav">Download WAV</a></p>
+    <pre id="clone-result"></pre>
+  </div>
+</section>
+
+<section id="verify-section">
+  <h2>5. Verify a clip against the selected voice</h2>
+  <label for="verify-file">Clip WAV</label>
+  <input id="verify-file" type="file" accept=".wav,audio/wav">
+  <button id="verify-btn" type="button">Verify</button>
+  <pre id="verify-result" hidden></pre>
+</section>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const statusEl = $("status");
+let selectedVoice = null;
+let lastProfile = null;
+
+function setStatus(message, kind) {
+  statusEl.textContent = message;
+  statusEl.className = kind || "";
+}
+
+async function apiCall(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error || ("request failed: " + response.status));
+  }
+  return data;
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",", 2)[1]);
+    reader.onerror = () => reject(new Error("could not read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function showAudio(outId, audioId, downloadId, wavBase64, resultId, result) {
+  $(audioId).src = "data:audio/wav;base64," + wavBase64;
+  $(downloadId).href = "data:audio/wav;base64," + wavBase64;
+  $(resultId).textContent = JSON.stringify(result, null, 2);
+  $(outId).hidden = false;
+}
+
+async function refreshVoices() {
+  try {
+    const response = await fetch("/v1/voices");
+    const data = await response.json();
+    const box = $("voices");
+    box.innerHTML = "";
+    if (!data.voices || data.voices.length === 0) {
+      box.innerHTML = "<p class='muted'>Library is empty — analyse a reference clip below.</p>";
+      return;
+    }
+    for (const voice of data.voices) {
+      const div = document.createElement("div");
+      div.className = "voice" + (voice.name === selectedVoice ? " selected" : "");
+      div.textContent = voice.name + " — " + voice.summary;
+      div.addEventListener("click", () => {
+        selectedVoice = voice.name;
+        $("selected-voice").textContent = voice.name;
+        refreshVoices();
+        setStatus("Selected voice: " + voice.name, "ok");
+      });
+      box.appendChild(div);
+    }
+  } catch (err) {
+    setStatus("Could not load the library: " + err.message, "error");
+  }
+}
+
+function requireVoice() {
+  if (!selectedVoice) {
+    throw new Error("pick a voice from the library first");
+  }
+  return selectedVoice;
+}
+
+function requireFile(inputId) {
+  const file = $(inputId).files[0];
+  if (!file) {
+    throw new Error("choose a WAV file first");
+  }
+  return file;
+}
+
+$("refresh-voices").addEventListener("click", refreshVoices);
+
+$("analyze-btn").addEventListener("click", async () => {
+  try {
+    const file = requireFile("analyze-file");
+    const name = $("analyze-name").value.trim();
+    setStatus("Analysing " + file.name + " …");
+    const data = await apiCall("/v1/analyze", {
+      wav_base64: await fileToBase64(file),
+      name: name || undefined,
+      denoise: $("analyze-denoise").checked,
+    });
+    lastProfile = data.profile;
+    $("analyze-result").hidden = false;
+    $("analyze-result").textContent = JSON.stringify(data, null, 2);
+    $("save-voice-btn").hidden = false;
+    const quality = data.quality ? data.quality.verdict : "unknown";
+    setStatus(
+      "Analysed " + (data.profile.name || "voice") + ": "
+      + data.profile.mean_f0.toFixed(0) + " Hz, "
+      + data.n_frames + " frames, quality " + quality + ".",
+      "ok",
+    );
+  } catch (err) {
+    setStatus("Analyse failed: " + err.message, "error");
+  }
+});
+
+$("save-voice-btn").addEventListener("click", async () => {
+  try {
+    if (!lastProfile) {
+      throw new Error("analyse a clip first");
+    }
+    const data = await apiCall("/v1/voices", {profile: lastProfile});
+    setStatus("Saved voice '" + data.voice.name + "' to the library.", "ok");
+    selectedVoice = data.voice.name;
+    $("selected-voice").textContent = selectedVoice;
+    await refreshVoices();
+  } catch (err) {
+    setStatus("Save failed: " + err.message, "error");
+  }
+});
+
+$("speak-btn").addEventListener("click", async () => {
+  try {
+    const voice = requireVoice();
+    const text = $("speak-text").value.trim();
+    if (!text) {
+      throw new Error("type some text first");
+    }
+    const seed = parseInt($("speak-seed").value, 10);
+    if (Number.isNaN(seed)) {
+      throw new Error("seed must be an integer");
+    }
+    setStatus("Speaking as " + voice + " …");
+    const data = await apiCall("/v1/speak", {
+      voice: voice,
+      text: text,
+      style: $("speak-style").value,
+      seed: seed,
+    });
+    showAudio("speak-out", "speak-audio", "speak-download", data.wav_base64,
+      "speak-result", {
+        duration_s: data.duration_s, mean_f0: data.mean_f0,
+        similarity: data.similarity, style: data.style,
+      });
+    setStatus(
+      "Spoke " + data.n_words + " words in " + data.duration_s.toFixed(1)
+      + " s (similarity " + data.similarity.toFixed(3) + ").",
+      "ok",
+    );
+  } catch (err) {
+    setStatus("Speak failed: " + err.message, "error");
+  }
+});
+
+$("clone-btn").addEventListener("click", async () => {
+  try {
+    const voice = requireVoice();
+    const file = requireFile("clone-file");
+    setStatus("Cloning " + file.name + " into " + voice + " …");
+    const data = await apiCall("/v1/clone", {
+      voice: voice,
+      wav_base64: await fileToBase64(file),
+    });
+    showAudio("clone-out", "clone-audio", "clone-download", data.wav_base64,
+      "clone-result", {
+        duration_s: data.duration_s, source_f0: data.source_f0,
+        target_f0: data.target_f0, similarity: data.similarity,
+      });
+    setStatus(
+      "Cloned: " + data.source_f0.toFixed(0) + " Hz → "
+      + data.target_f0.toFixed(0) + " Hz (similarity "
+      + data.similarity.toFixed(3) + ").",
+      "ok",
+    );
+  } catch (err) {
+    setStatus("Clone failed: " + err.message, "error");
+  }
+});
+
+$("verify-btn").addEventListener("click", async () => {
+  try {
+    const voice = requireVoice();
+    const file = requireFile("verify-file");
+    setStatus("Verifying " + file.name + " against " + voice + " …");
+    const data = await apiCall("/v1/verify", {
+      voice: voice,
+      wav_base64: await fileToBase64(file),
+    });
+    $("verify-result").hidden = false;
+    $("verify-result").textContent = JSON.stringify(data, null, 2);
+    setStatus(
+      data.accepted
+        ? "Accepted: this clip matches " + voice + " (similarity "
+          + data.similarity.toFixed(3) + ")."
+        : "Rejected: this clip does not match " + voice + " (similarity "
+          + data.similarity.toFixed(3) + ").",
+      data.accepted ? "ok" : "error",
+    );
+  } catch (err) {
+    setStatus("Verify failed: " + err.message, "error");
+  }
+});
+
+refreshVoices();
+</script>
+</body>
+</html>
+"""

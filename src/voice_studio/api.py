@@ -4,6 +4,8 @@ Every studio operation is exposed as an endpoint so the voice studio
 can be driven from another process, a web page, or a curl tour:
 
 - ``GET /health`` — liveness probe.
+- ``GET /`` — the browser Web UI (a single HTML page, see
+  :mod:`voice_studio.webui`).
 - ``GET /v1/voices`` — list the cloned voices in the library.
 - ``GET /v1/voices/<name>`` — one voice's speaker profile.
 - ``POST /v1/voices`` — add a speaker profile to the library.
@@ -49,6 +51,7 @@ from voice_studio.library import VoiceLibrary, default_library_dir, describe_ent
 from voice_studio.style import parse_style
 from voice_studio.tts import speak
 from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
+from voice_studio.webui import WEBUI_HTML
 
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
@@ -90,10 +93,18 @@ class Request:
 
 @dataclass
 class Response:
-    """One HTTP response, ready to serialise."""
+    """One HTTP response, ready to serialise.
+
+    JSON responses carry a ``payload`` dict. A response with
+    ``raw_body`` set instead sends those bytes verbatim with the
+    given ``content_type`` — used by the Web UI page (HTML, not
+    JSON), so the page is routable through the same pure handler.
+    """
 
     status: int
-    payload: dict
+    payload: dict = field(default_factory=dict)
+    raw_body: bytes | None = None
+    content_type: str = "application/json"
 
 
 def _wav_field(data: dict, name: str) -> tuple:
@@ -148,6 +159,12 @@ class VoiceStudioApi:
 
     def _route(self, request: Request) -> Response:
         method, path = request.method.upper(), request.path.rstrip("/") or "/"
+        if method == "GET" and path == "/":
+            return Response(
+                200,
+                raw_body=WEBUI_HTML.encode("utf-8"),
+                content_type="text/html; charset=utf-8",
+            )
         if method == "GET" and path == "/health":
             return Response(200, {"status": "ok", "version": __version__})
         if method == "GET" and path == "/v1/voices":

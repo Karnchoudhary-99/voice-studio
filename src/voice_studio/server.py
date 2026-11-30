@@ -40,15 +40,21 @@ class _ApiRequestHandler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         request = Request(method=method, path=path, body=body)
         response = self.server.api.handle(request)  # type: ignore[attr-defined]
-        self._send_json(response.status, response.payload)
+        if response.raw_body is not None:
+            self._send(response.status, response.raw_body, response.content_type)
+        else:
+            self._send_json(response.status, response.payload)
 
-    def _send_json(self, status: int, payload: dict) -> None:
-        data = json.dumps(payload).encode("utf-8")
+    def _send(self, status: int, data: bytes, content_type: str) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_json(self, status: int, payload: dict) -> None:
+        data = json.dumps(payload).encode("utf-8")
+        self._send(status, data, "application/json")
 
     def do_GET(self) -> None:
         self._handle("GET")
@@ -70,7 +76,11 @@ def make_server(
     library: VoiceLibrary | None = None,
 ) -> ThreadingHTTPServer:
     """Build (and bind) the API server; call ``serve_forever()`` on it."""
-    api = VoiceStudioApi(library or VoiceLibrary(default_library_dir()))
+    # NB: `or` would discard an empty library — VoiceLibrary defines
+    # __len__, so an empty one is falsy (same trap as api.py fixed in
+    # session 3; make_server kept the old form and silently served the
+    # default library when handed an empty one).
+    api = VoiceStudioApi(library if library is not None else VoiceLibrary(default_library_dir()))
     server = ThreadingHTTPServer((host, port), _ApiRequestHandler)
     server.api = api  # type: ignore[attr-defined]
     server.daemon_threads = True

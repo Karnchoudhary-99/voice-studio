@@ -33,3 +33,4 @@ jobs:
       - run: python examples/formant_demo.py
       - run: python examples/quality_demo.py
       - run: python examples/style_demo.py
+      - run: python examples/webui_demo.py

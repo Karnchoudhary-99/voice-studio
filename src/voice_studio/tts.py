@@ -29,6 +29,7 @@ import numpy as np
 
 from voice_studio.audio import TARGET_SAMPLE_RATE, peak_normalize
 from voice_studio.clone import VoiceModel, adapt_speaker_spec, measure_voice
+from voice_studio.effects import EffectSpec, apply_effects, parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.lexicon import Lexicon, apply_lexicon
 from voice_studio.style import StylePreset, parse_style
@@ -331,6 +332,7 @@ class SpeakResult:
     adapted_spec: SpeakerSpec
     style: str = "neutral"
     ssml: bool = False
+    effects: tuple[str, ...] = ()
 
 
 def speak(
@@ -342,6 +344,7 @@ def speak(
     style: StylePreset | str | None = None,
     ssml: bool = False,
     lexicon: Lexicon | None = None,
+    effects: list[EffectSpec] | list[str] | list[dict] | None = None,
 ) -> SpeakResult:
     """Speak ``text`` in ``model``'s cloned voice.
 
@@ -364,6 +367,13 @@ def speak(
     ``lexicon`` (a :class:`~voice_studio.lexicon.Lexicon`) substitutes
     spoken spellings before planning, in both the plain and SSML
     paths; ``None`` speaks exactly as before.
+
+    ``effects`` (a list of :class:`~voice_studio.effects.EffectSpec`,
+    names, or dicts — echo/reverb/fade/loudness, see
+    :mod:`voice_studio.effects`) post-processes the rendered audio in
+    order, after peak normalisation; the measurements are taken on
+    the effected audio, so a heavy echo or reverb honestly lowers
+    the reported similarity. ``None`` speaks exactly as before.
     """
     style = parse_style(style)
     adapted = adapt_speaker_spec(base_spec, model, seed=seed, sample_rate=sample_rate)
@@ -387,6 +397,10 @@ def speak(
     # Energy is a peak-level cue: the output peak tracks the style.
     peak = min(0.99, 0.9 * style.energy)
     samples = peak_normalize(samples, peak=peak)
+    # Effects run after normalisation, in the order given; a bad
+    # spec raises before any audio is returned.
+    parsed_effects = parse_effects(effects)
+    samples = apply_effects(samples, sample_rate, parsed_effects)
     mean_f0, _ = measure_voice(samples, sample_rate)
     similarity = float(cosine_similarity(embed_samples(samples, sample_rate), model.embedding))
     return SpeakResult(
@@ -400,4 +414,5 @@ def speak(
         adapted_spec=adapted,
         style=style.name,
         ssml=ssml,
+        effects=tuple(spec.name for spec in parsed_effects),
     )

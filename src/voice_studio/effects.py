@@ -42,8 +42,7 @@ class EffectSpec:
     def __post_init__(self) -> None:
         if self.name not in EFFECT_NAMES:
             raise ValueError(
-                f"unknown effect {self.name!r} "
-                f"(expected one of {', '.join(sorted(EFFECT_NAMES))})"
+                f"unknown effect {self.name!r} (expected one of {', '.join(sorted(EFFECT_NAMES))})"
             )
 
 
@@ -88,7 +87,7 @@ def apply_echo(
     if int(repeats) != repeats:
         raise ValueError("echo repeats must be a whole number")
     repeats = int(repeats)
-    delay = max(1, int(round(delay_s * sample_rate)))
+    delay = max(1, round(delay_s * sample_rate))
     tail = np.zeros(len(samples) + repeats * delay, dtype=np.float64)
     tail[: len(samples)] += samples.astype(np.float64)
     for repeat in range(1, repeats + 1):
@@ -121,10 +120,10 @@ def apply_reverb(
     feedback = 0.5 + 0.34 * room
     wet = np.zeros_like(dry)
     for delay_44k in _COMB_DELAYS_44100:
-        wet += _comb_filter(dry, max(1, int(round(delay_44k * scale))), feedback)
+        wet += _comb_filter(dry, max(1, round(delay_44k * scale)), feedback)
     wet /= len(_COMB_DELAYS_44100)
     for delay_44k in _ALLPASS_DELAYS_44100:
-        wet = _allpass_filter(wet, max(1, int(round(delay_44k * scale))), _ALLPASS_GAIN)
+        wet = _allpass_filter(wet, max(1, round(delay_44k * scale)), _ALLPASS_GAIN)
     out = (1.0 - mix) * dry + mix * wet
     return peak_normalize(out, peak=0.99).astype(np.float32)
 
@@ -141,10 +140,10 @@ def apply_fade(
     if fade_in_s < 0 or fade_out_s < 0:
         raise ValueError("fade lengths must be non-negative")
     out = samples.astype(np.float64, copy=True)
-    n_in = min(len(out), int(round(fade_in_s * sample_rate)))
+    n_in = min(len(out), round(fade_in_s * sample_rate))
     if n_in > 1:
         out[:n_in] *= np.linspace(0.0, 1.0, n_in)
-    n_out = min(len(out), int(round(fade_out_s * sample_rate)))
+    n_out = min(len(out), round(fade_out_s * sample_rate))
     if n_out > 1:
         out[-n_out:] *= np.linspace(1.0, 0.0, n_out)
     return out.astype(np.float32)
@@ -172,7 +171,7 @@ def _check_params(name: str, params: dict, allowed: set[str]) -> dict:
         raise ValueError(f"effect {name!r} takes no parameter(s): {', '.join(unknown)}")
     for key, value in params.items():
         if not isinstance(value, (int, float)) or isinstance(value, bool):
-            raise ValueError(f"effect {name!r} parameter {key!r} must be a number")
+            raise TypeError(f"effect {name!r} parameter {key!r} must be a number")
     return dict(params)
 
 
@@ -213,9 +212,12 @@ def effect_from_dict(data: object) -> EffectSpec:
     """Build an :class:`EffectSpec` from an API/batch dict.
 
     Accepts ``{"name": "echo", "params": {...}}`` or a bare
-    ``"echo"`` string. Raises ``ValueError``/``TypeError`` on bad
+    ``"echo"`` string; an :class:`EffectSpec` passes through
+    unchanged. Raises ``ValueError``/``TypeError`` on bad
     shapes, unknown effects or unknown parameters.
     """
+    if isinstance(data, EffectSpec):
+        return data
     if isinstance(data, str):
         return parse_effect_spec(data)
     if not isinstance(data, dict):

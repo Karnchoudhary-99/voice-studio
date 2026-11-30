@@ -166,3 +166,50 @@ def test_apply_effects_chain_order_matters():
 
 def test_effect_names_cover_the_chain():
     assert EFFECT_NAMES == {"echo", "reverb", "fade", "loudness"}
+
+
+def test_effect_from_dict_passes_through_spec():
+    spec = EffectSpec("echo", {"delay_s": 0.3})
+    assert effect_from_dict(spec) is spec
+
+
+# --- TTS integration -----------------------------------------------------
+
+
+def test_speak_with_effects_records_them_and_lengthens_audio():
+    from voice_studio.analyze import analyze_reference
+    from voice_studio.clone import VoiceModel
+    from voice_studio.tts import speak
+
+    profile = analyze_reference("examples/samples/speaker-b-1.wav", name="speaker-b").profile
+    model = VoiceModel.from_profile(profile)
+    plain = speak("Hello Mars.", model, seed=1)
+    echoed = speak("Hello Mars.", model, seed=1, effects=["echo"])
+    assert echoed.effects == ("echo",)
+    assert echoed.duration_s > plain.duration_s
+    assert echoed.similarity > 0.7
+    assert np.max(np.abs(echoed.samples)) <= 0.99 + 1e-6
+
+
+def test_speak_with_fade_and_loudness_keeps_voice():
+    from voice_studio.analyze import analyze_reference
+    from voice_studio.clone import VoiceModel
+    from voice_studio.tts import speak
+
+    profile = analyze_reference("examples/samples/speaker-b-1.wav", name="speaker-b").profile
+    model = VoiceModel.from_profile(profile)
+    result = speak("Hello Mars.", model, seed=1, effects=["fade", "loudness"])
+    assert result.effects == ("fade", "loudness")
+    assert result.samples[0] == pytest.approx(0.0, abs=1e-4)
+    assert result.similarity > 0.8
+
+
+def test_speak_with_unknown_effect_raises():
+    from voice_studio.analyze import analyze_reference
+    from voice_studio.clone import VoiceModel
+    from voice_studio.tts import speak
+
+    profile = analyze_reference("examples/samples/speaker-b-1.wav", name="speaker-b").profile
+    model = VoiceModel.from_profile(profile)
+    with pytest.raises(ValueError):
+        speak("Hello Mars.", model, seed=1, effects=["flanger"])

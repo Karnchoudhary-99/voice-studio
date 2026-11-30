@@ -513,7 +513,7 @@ def test_cli_speak_ssml_flag(tmp_path, capsys):
             [
                 "speak",
                 str(profile_path),
-                "Wait <break time=\"500ms\"/> now.",
+                'Wait <break time="500ms"/> now.',
                 "--out",
                 str(out_path),
                 "--ssml",

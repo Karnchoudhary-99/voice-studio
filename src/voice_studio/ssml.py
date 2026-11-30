@@ -63,7 +63,7 @@ class _Modifiers:
     pitch_factor: float = 1.0
     energy: float = 1.0
 
-    def combine(self, other: "_Modifiers") -> "_Modifiers":
+    def combine(self, other: _Modifiers) -> _Modifiers:
         """Nest ``other`` inside this one: effects multiply."""
         return _Modifiers(
             tempo=self.tempo * other.tempo,

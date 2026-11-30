@@ -35,3 +35,4 @@ jobs:
       - run: python examples/style_demo.py
       - run: python examples/webui_demo.py
       - run: python examples/prosody_demo.py
+      - run: python examples/ssml_demo.py

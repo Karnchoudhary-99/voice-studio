@@ -31,13 +31,13 @@ SAMPLE_RATE = 16000
 # (label, text, ssml?)
 CASES = [
     ("plain", "Wait for it. Now go.", False),
-    ("1s break", "Wait for it. <break time=\"1s\"/> Now go.", True),
-    ("strong break", "Wait for it. <break strength=\"strong\"/> Now go.", True),
-    ("fast prosody", "<prosody rate=\"fast\">Quick brown fox jumps.</prosody>", True),
-    ("slow prosody", "<prosody rate=\"slow\">Quick brown fox jumps.</prosody>", True),
-    ("high pitch", "<prosody pitch=\"+4st\">Higher and higher.</prosody>", True),
-    ("emphasis", "<emphasis level=\"strong\">Listen</emphasis> now.", True),
-    ("digits", "The code is <say-as interpret-as=\"digits\">123</say-as>.", True),
+    ("1s break", 'Wait for it. <break time="1s"/> Now go.', True),
+    ("strong break", 'Wait for it. <break strength="strong"/> Now go.', True),
+    ("fast prosody", '<prosody rate="fast">Quick brown fox jumps.</prosody>', True),
+    ("slow prosody", '<prosody rate="slow">Quick brown fox jumps.</prosody>', True),
+    ("high pitch", '<prosody pitch="+4st">Higher and higher.</prosody>', True),
+    ("emphasis", '<emphasis level="strong">Listen</emphasis> now.', True),
+    ("digits", 'The code is <say-as interpret-as="digits">123</say-as>.', True),
     ("paragraphs", "<p>First paragraph.</p><p>Second paragraph.</p>", True),
 ]
 
@@ -74,7 +74,7 @@ def main() -> int:
     # Emphasis is relative loudness (speak() peak-normalises the whole
     # clip), so compare the first word against the rest of the same
     # clip: the emphasised word should stand out further.
-    marked = speak("<emphasis level=\"strong\">Listen</emphasis> now.", model, seed=1, ssml=True)
+    marked = speak('<emphasis level="strong">Listen</emphasis> now.', model, seed=1, ssml=True)
     plain = speak("Listen now.", model, seed=1)
     marked_ratio = _word_rms(marked.samples, 0.0, 0.6) / _word_rms(
         marked.samples, 0.6, marked.duration_s

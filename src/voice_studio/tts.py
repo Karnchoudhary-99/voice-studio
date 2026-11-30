@@ -357,9 +357,7 @@ def speak(
         runs = parse_ssml(text)
         # Punctuation-only runs ("." after a closing tag) join onto
         # the previous word instead of floating as a separate token.
-        normalised = re.sub(
-            r"\s+([.,?!])", r"\1", " ".join(run.text for run in runs if run.text)
-        )
+        normalised = re.sub(r"\s+([.,?!])", r"\1", " ".join(run.text for run in runs if run.text))
         segments = plan_ssml_segments(runs, adapted, style=style)
     else:
         normalised = normalize_text(text)

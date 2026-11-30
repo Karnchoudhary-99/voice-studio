@@ -407,7 +407,7 @@ def test_speak_ssml_break_lengthens_audio(api, alice):
         api,
         "POST",
         "/v1/speak",
-        {"profile": alice, "text": "Wait for it. <break time=\"1s\"/> Now go.", "ssml": True},
+        {"profile": alice, "text": 'Wait for it. <break time="1s"/> Now go.', "ssml": True},
     )
     assert plain.status == 200 and marked.status == 200
     assert marked.payload["ssml"] is True
@@ -418,16 +418,17 @@ def test_speak_ssml_break_lengthens_audio(api, alice):
 
 def test_speak_ssml_bad_markup_is_400(api, alice):
     response = _call(
-        api, "POST", "/v1/speak", {"profile": alice, "text": "<emphasis>oops</prosody>", "ssml": True}
+        api,
+        "POST",
+        "/v1/speak",
+        {"profile": alice, "text": "<emphasis>oops</prosody>", "ssml": True},
     )
     assert response.status == 400
     assert "mismatched closing tag" in response.payload["error"]
 
 
 def test_speak_ssml_non_boolean_is_400(api, alice):
-    response = _call(
-        api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "ssml": "yes"}
-    )
+    response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "ssml": "yes"})
     assert response.status == 400
 
 

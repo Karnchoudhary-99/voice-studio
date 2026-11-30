@@ -388,7 +388,7 @@ def test_run_batch_speak_ssml(tmp_path, library):
         [
             {
                 "type": "speak",
-                "text": "Wait <break time=\"1s\"/> now.",
+                "text": 'Wait <break time="1s"/> now.',
                 "ssml": True,
                 "out": "ssml.wav",
             }
@@ -400,7 +400,7 @@ def test_run_batch_speak_ssml(tmp_path, library):
     assert result.passed
     assert result.n_ok == 1
     assert "SSML" in result.results[0].summary
-    samples, rate = load_wav(str(tmp_path / "out" / "ssml.wav"))
+    samples, _rate = load_wav(str(tmp_path / "out" / "ssml.wav"))
     assert len(samples) > 2 * SR  # the 1s break is in the audio
 
 

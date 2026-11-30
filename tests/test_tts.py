@@ -226,7 +226,7 @@ def test_speak_accepts_a_preset_object(model_b):
 def test_plan_ssml_break_adds_silence():
     from voice_studio.ssml import parse_ssml
 
-    segments = plan_ssml_segments(parse_ssml("Wait <break time=\"1s\"/> now."), SPEAKER_A)
+    segments = plan_ssml_segments(parse_ssml('Wait <break time="1s"/> now.'), SPEAKER_A)
     pauses = [s for s in segments if s.kind == "pause" and s.text == ""]
     assert len(pauses) == 1
     assert pauses[0].duration_s == pytest.approx(1.0)
@@ -236,7 +236,7 @@ def test_plan_ssml_prosody_scales_durations_and_pitch():
     from voice_studio.ssml import parse_ssml
 
     segments = plan_ssml_segments(
-        parse_ssml("<prosody rate=\"fast\" pitch=\"+2st\">ab</prosody>"), SPEAKER_A
+        parse_ssml('<prosody rate="fast" pitch="+2st">ab</prosody>'), SPEAKER_A
     )
     plain = plan_segments("ab", SPEAKER_A)
     assert segments[0].duration_s < plain[0].duration_s
@@ -247,7 +247,7 @@ def test_plan_ssml_emphasis_sets_energy():
     from voice_studio.ssml import parse_ssml
 
     segments = plan_ssml_segments(
-        parse_ssml("<emphasis level=\"strong\">ab</emphasis> cd."), SPEAKER_A
+        parse_ssml('<emphasis level="strong">ab</emphasis> cd.'), SPEAKER_A
     )
     assert segments[0].energy == pytest.approx(1.35)
     # The unmarked "cd" keeps unit energy.
@@ -261,7 +261,7 @@ def test_plan_ssml_rejects_non_runs():
 
 def test_speak_ssml_break_lengthens_output(model_b):
     plain = speak("Wait for it. Now go.", model_b)
-    marked = speak("Wait for it. <break time=\"1s\"/> Now go.", model_b, ssml=True)
+    marked = speak('Wait for it. <break time="1s"/> Now go.', model_b, ssml=True)
     assert marked.ssml is True
     # The 1s break replaces the 0.06s word gap it sits on.
     assert marked.duration_s == pytest.approx(plain.duration_s + 0.94, abs=0.05)
@@ -269,7 +269,7 @@ def test_speak_ssml_break_lengthens_output(model_b):
 
 
 def test_speak_ssml_prosody_rate_changes_duration(model_b):
-    text = "<prosody rate=\"x-fast\">Quick brown fox.</prosody>"
+    text = '<prosody rate="x-fast">Quick brown fox.</prosody>'
     fast = speak(text, model_b, ssml=True)
     slow = speak(text.replace("x-fast", "x-slow"), model_b, ssml=True)
     assert fast.duration_s < slow.duration_s * 0.5
@@ -280,7 +280,7 @@ def test_speak_ssml_emphasis_raises_relative_loudness(model_b):
     # speak() peak-normalises the whole clip, so emphasis shows up
     # as relative loudness: the emphasised word is louder than the
     # same word spoken plain inside an otherwise identical sentence.
-    marked = speak("<emphasis level=\"strong\">Listen</emphasis> now.", model_b, ssml=True)
+    marked = speak('<emphasis level="strong">Listen</emphasis> now.', model_b, ssml=True)
     plain = speak("Listen now.", model_b)
     # First word is ~6 letters at ~0.1s each: compare the first 0.5s.
     n = int(0.5 * 16000)
@@ -290,7 +290,7 @@ def test_speak_ssml_emphasis_raises_relative_loudness(model_b):
 
 
 def test_speak_ssml_say_as_digits(model_b):
-    result = speak("Code <say-as interpret-as=\"digits\">123</say-as>.", model_b, ssml=True)
+    result = speak('Code <say-as interpret-as="digits">123</say-as>.', model_b, ssml=True)
     assert result.text == "code one two three."
     assert result.n_words == 4
 
@@ -302,6 +302,6 @@ def test_speak_ssml_bad_markup_raises(model_b):
 
 def test_speak_without_ssml_ignores_angle_brackets(model_b):
     # Default path: tags are dropped by normalisation, never parsed.
-    result = speak("Hello <break time=\"1s\"/> world.", model_b)
+    result = speak('Hello <break time="1s"/> world.', model_b)
     assert result.ssml is False
     assert result.text == "hello break timeones world."

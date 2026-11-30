@@ -84,6 +84,41 @@ def main() -> int:
             assert status == 201, body
             print("POST /v1/voices: alice saved to the library")
 
+            # A second voice, so the dialogue form has someone to talk to.
+            from voice_studio.synth import SPEAKER_B
+
+            bob_wav = _wav_b64(SPEAKER_B, seed=1)
+            status, body, _ = _request(
+                base + "/v1/analyze", {"wav_base64": bob_wav, "name": "bob"}
+            )
+            assert status == 200, body
+            status, body, _ = _request(
+                base + "/v1/voices", {"profile": json.loads(body)["profile"]}
+            )
+            assert status == 201, body
+            print("POST /v1/voices: bob saved to the library")
+
+            # The dialogue form posts a [voice]-tagged script and gets
+            # the joined conversation back.
+            assert "dialogue-script" in html
+            assert "/v1/dialogue" in html
+            status, body, _ = _request(
+                base + "/v1/dialogue",
+                {"script": "[alice] Hello, Bob.\n[bob] Hi, Alice.", "gap_s": 0.4},
+            )
+            assert status == 200, body
+            dialogue = json.loads(body)
+            assert dialogue["n_lines"] == 2
+            assert dialogue["lines"][0]["voice"] == "alice"
+            assert dialogue["lines"][1]["voice"] == "bob"
+            samples, rate = load_wav_bytes(base64.b64decode(dialogue["wav_base64"]))
+            assert rate == SAMPLE_RATE and len(samples) > 0
+            print(
+                f"POST /v1/dialogue: {dialogue['n_lines']} turns, "
+                f"{dialogue['duration_s']:.1f} s, mean similarity "
+                f"{dialogue['mean_similarity']:.3f}"
+            )
+
             status, body, _ = _request(
                 base + "/v1/speak",
                 {"voice": "alice", "text": "Hello from the Web UI.", "style": "happy"},

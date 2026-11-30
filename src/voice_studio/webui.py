@@ -15,6 +15,8 @@ another API client.
   markup, hear the cloned voice in the browser and download the WAV.
 - **Clone** — reshape a recording into the selected voice.
 - **Verify** — check a clip against the selected voice.
+- **Dialogue** — render a ``[voice]``-tagged script as a conversation
+  between library voices, with a gap or a crossfade between turns.
 
 Everything is dependency-free: plain HTML/CSS/JS, no CDN, no build
 step. Audio travels as base64 WAV, exactly as the API documents.
@@ -145,6 +147,29 @@ library, or analyse a new reference first.</p>
   <input id="verify-file" type="file" accept=".wav,audio/wav">
   <button id="verify-btn" type="button">Verify</button>
   <pre id="verify-result" hidden></pre>
+</section>
+
+<section id="dialogue-section">
+  <h2>6. Render a dialogue between library voices</h2>
+  <label for="dialogue-script">Script (one turn per line, tagged with its voice)</label>
+  <textarea id="dialogue-script">[alice] Hello, Bob. Did you see the launch?
+[bob:excited] I did! The whole dome was shaking.</textarea>
+  <div class="row">
+    <div>
+      <label for="dialogue-gap">Gap between turns (seconds)</label>
+      <input id="dialogue-gap" type="text" value="0.4">
+    </div>
+    <div>
+      <label for="dialogue-crossfade">Crossfade instead (milliseconds, 0 = gap)</label>
+      <input id="dialogue-crossfade" type="text" value="0">
+    </div>
+  </div>
+  <button id="dialogue-btn" type="button">Render dialogue</button>
+  <div id="dialogue-out" hidden>
+    <audio id="dialogue-audio" controls></audio>
+    <p><a id="dialogue-download" download="dialogue.wav">Download WAV</a></p>
+    <pre id="dialogue-result"></pre>
+  </div>
 </section>
 
 <script>
@@ -372,6 +397,42 @@ $("verify-btn").addEventListener("click", async () => {
     );
   } catch (err) {
     setStatus("Verify failed: " + err.message, "error");
+  }
+});
+
+$("dialogue-btn").addEventListener("click", async () => {
+  try {
+    const script = $("dialogue-script").value.trim();
+    if (!script) {
+      throw new Error("type a dialogue script first");
+    }
+    const gap = parseFloat($("dialogue-gap").value);
+    if (Number.isNaN(gap) || gap < 0) {
+      throw new Error("gap must be a non-negative number of seconds");
+    }
+    const crossfade = parseFloat($("dialogue-crossfade").value);
+    if (Number.isNaN(crossfade) || crossfade < 0) {
+      throw new Error("crossfade must be a non-negative number of milliseconds");
+    }
+    setStatus("Rendering dialogue …");
+    const data = await apiCall("/v1/dialogue", {
+      script: script,
+      gap_s: gap,
+      crossfade_ms: crossfade,
+    });
+    showAudio("dialogue-out", "dialogue-audio", "dialogue-download", data.wav_base64,
+      "dialogue-result", {
+        duration_s: data.duration_s, n_lines: data.n_lines,
+        n_words: data.n_words, mean_similarity: data.mean_similarity,
+        lines: data.lines,
+      });
+    setStatus(
+      "Rendered " + data.n_lines + " turns in " + data.duration_s.toFixed(1)
+      + " s (mean similarity " + data.mean_similarity.toFixed(3) + ").",
+      "ok",
+    );
+  } catch (err) {
+    setStatus("Dialogue failed: " + err.message, "error");
   }
 });
 

@@ -459,3 +459,71 @@ def test_load_job_file_rejects_bad_speak_effects(tmp_path):
     )
     with pytest.raises(ValueError, match="'effects' is invalid"):
         load_job_file(path)
+
+
+# --- Dialogue --------------------------------------------------------------
+
+
+def test_run_batch_dialogue_inline(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [
+            {
+                "type": "dialogue",
+                "script": "[Alice] Hello, Bob.\n[Bob] Hi, Alice.",
+                "out": "chat.wav",
+            }
+        ],
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.n_ok == 1
+    out = tmp_path / "out" / "chat.wav"
+    assert out.exists()
+    samples, rate = load_wav(str(out))
+    assert rate == SR and len(samples) > SR
+    assert result.results[0].measurements["lines"] == 2
+    assert result.results[0].measurements["mean_similarity"] > 0.8
+    assert "2 turns" in result.results[0].summary
+
+
+def test_run_batch_dialogue_script_file(tmp_path, library):
+    script = tmp_path / "chat.txt"
+    script.write_text("[Alice] Hello.\n[Bob:excited] Hi!\n", encoding="utf-8")
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "dialogue", "script_file": "chat.txt", "out": "chat.wav", "crossfade_ms": 100}],
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert (tmp_path / "out" / "chat.wav").exists()
+
+
+def test_run_batch_dialogue_unknown_voice_fails_task(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "dialogue", "script": "[Carol] Hello.", "out": "chat.wav"}],
+    )
+    result = run_batch(load_job_file(path), library)
+    assert not result.passed
+    assert result.n_failed == 1
+    assert "Carol" in result.results[0].error
+
+
+def test_dialogue_task_needs_exactly_one_script_source(tmp_path):
+    with pytest.raises(ValueError, match="exactly one of"):
+        load_job_file(_write_jobs(tmp_path, [{"type": "dialogue", "out": "chat.wav"}]))
+    with pytest.raises(ValueError, match="exactly one of"):
+        load_job_file(
+            _write_jobs(
+                tmp_path,
+                [{"type": "dialogue", "script": "x", "script_file": "y", "out": "chat.wav"}],
+            )
+        )
+
+
+def test_dialogue_task_needs_out(tmp_path):
+    with pytest.raises(ValueError, match="missing required"):
+        load_job_file(_write_jobs(tmp_path, [{"type": "dialogue", "script": "[Alice] Hi."}]))

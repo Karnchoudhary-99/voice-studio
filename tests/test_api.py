@@ -446,3 +446,26 @@ def test_speak_ssml_and_prosody_together_is_400(api, alice):
     )
     assert response.status == 400
     assert "cannot be combined" in response.payload["error"]
+
+
+def test_speak_lexicon_substitutes_spelling(api, alice):
+    response = _call(
+        api,
+        "POST",
+        "/v1/speak",
+        {"profile": alice, "text": "I know SQL.", "lexicon": {"SQL": "sequel"}},
+    )
+    assert response.status == 200
+    assert response.payload["text"] == "i know sequel."
+    assert response.payload["lexicon_entries"] == 1
+
+
+def test_speak_bad_lexicon_is_400(api, alice):
+    response = _call(
+        api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "lexicon": {"sql": "123"}}
+    )
+    assert response.status == 400
+    response = _call(
+        api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "lexicon": "sequel"}
+    )
+    assert response.status == 400

@@ -21,6 +21,7 @@ Task types:
 - ``speak`` — speak ``text`` in a cloned voice; writes a WAV.
   Optional ``"style"`` picks a speaking style (default neutral).
   Optional ``"ssml": true`` parses ``text`` as SSML-lite markup.
+  Optional ``"lexicon"`` is a word -> spoken spelling object.
 - ``clone`` — reshape base recording ``wav`` toward a voice; writes a WAV.
 - ``analyze`` — analyse one or more reference clips into a profile; writes JSON.
 - ``evaluate`` — score a WAV against a voice; writes a Markdown report
@@ -49,6 +50,7 @@ from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resampl
 from voice_studio.clone import VoiceModel, clone_voice
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_file
+from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary
 from voice_studio.tts import speak
 from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_file
@@ -122,6 +124,13 @@ def _validate_task(raw: object, index: int) -> BatchTask:
         raise ValueError(f"job {index} (speak): 'style' must be a style name string")
     if kind == "speak" and "ssml" in raw and not isinstance(raw["ssml"], bool):
         raise ValueError(f"job {index} (speak): 'ssml' must be a boolean")
+    if kind == "speak" and "lexicon" in raw and raw["lexicon"] is not None:
+        if not isinstance(raw["lexicon"], dict):
+            raise ValueError(f"job {index} (speak): 'lexicon' must be an object")
+        try:
+            Lexicon(entries=raw["lexicon"])
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"job {index} (speak): 'lexicon' is invalid: {exc}") from exc
     if kind == "analyze" and not isinstance(raw["wav"], (str, list)):
         raise ValueError(f"job {index} (analyze): 'wav' must be a path or a list of paths")
     return BatchTask(index=index, kind=kind, fields=dict(raw))
@@ -323,12 +332,15 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
         raise ValueError("speak task needs an 'out' path for the WAV")
     out_path = job.output_path(out)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    raw_lexicon = task.get("lexicon")
+    lexicon = Lexicon(entries=raw_lexicon) if isinstance(raw_lexicon, dict) else None
     result = speak(
         task.get("text"),
         VoiceModel.from_profile(profile),
         seed=int(task.get("seed", 0)),
         style=task.get("style", "neutral"),
         ssml=task.get("ssml", False),
+        lexicon=lexicon,
     )
     write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
     return TaskResult(

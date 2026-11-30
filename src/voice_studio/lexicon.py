@@ -59,8 +59,7 @@ def _validate_replacement(replacement: str) -> str:
     normalised = re.sub(r"\s+", " ", replacement.strip().lower())
     if not _REPLACEMENT_RE.match(normalised) or not re.search(r"[a-z]", normalised):
         raise ValueError(
-            f"lexicon replacement {replacement!r} must be speakable text "
-            "(letters, spaces and .,?!)"
+            f"lexicon replacement {replacement!r} must be speakable text (letters, spaces and .,?!)"
         )
     return normalised
 
@@ -73,8 +72,7 @@ class Lexicon:
 
     def __post_init__(self) -> None:
         self.entries = {
-            _validate_key(key): _validate_replacement(value)
-            for key, value in self.entries.items()
+            _validate_key(key): _validate_replacement(value) for key, value in self.entries.items()
         }
 
     def __len__(self) -> int:
@@ -100,19 +98,18 @@ class Lexicon:
         return {"version": LEXICON_FORMAT_VERSION, "entries": dict(self.entries)}
 
     @classmethod
-    def from_dict(cls, data: object) -> "Lexicon":
+    def from_dict(cls, data: object) -> Lexicon:
         """Parse the on-disk JSON shape (raises ValueError on bad data)."""
         if not isinstance(data, dict):
-            raise ValueError("lexicon must be a JSON object")
+            raise TypeError("lexicon must be a JSON object")
         version = data.get("version", LEXICON_FORMAT_VERSION)
         if version != LEXICON_FORMAT_VERSION:
             raise ValueError(
-                f"unsupported lexicon version {version!r} "
-                f"(expected {LEXICON_FORMAT_VERSION})"
+                f"unsupported lexicon version {version!r} (expected {LEXICON_FORMAT_VERSION})"
             )
         entries = data.get("entries")
         if not isinstance(entries, dict):
-            raise ValueError("lexicon 'entries' must be an object")
+            raise TypeError("lexicon 'entries' must be an object")
         return cls(entries=entries)
 
 

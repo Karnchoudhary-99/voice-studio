@@ -77,9 +77,9 @@ def test_from_dict_validation():
     assert Lexicon.from_dict({"entries": {}}).to_dict()["version"] == LEXICON_FORMAT_VERSION
     with pytest.raises(ValueError):
         Lexicon.from_dict({"version": 99, "entries": {}})
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         Lexicon.from_dict({"version": 1, "entries": ["sql"]})
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         Lexicon.from_dict(["not", "an", "object"])
 
 
@@ -143,6 +143,8 @@ def test_speak_ssml_with_lexicon():
     profile = analyze_reference("examples/samples/speaker-b-1.wav", name="speaker-b").profile
     model = VoiceModel.from_profile(profile)
     lex = Lexicon(entries={"sql": "sequel"})
-    result = speak('I know <emphasis level="strong">SQL</emphasis>.', model, seed=1, ssml=True, lexicon=lex)
+    result = speak(
+        'I know <emphasis level="strong">SQL</emphasis>.', model, seed=1, ssml=True, lexicon=lex
+    )
     assert "sequel" in result.text
     assert "sql" not in result.text.replace("sequel", "")

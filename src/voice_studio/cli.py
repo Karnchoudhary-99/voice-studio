@@ -28,6 +28,12 @@ from voice_studio.eval import (
     evaluate_gold_set,
     format_report,
 )
+from voice_studio.lexicon import (
+    Lexicon,
+    default_lexicon_path,
+    load_lexicon,
+    save_lexicon,
+)
 from voice_studio.library import (
     VoiceLibrary,
     default_library_dir,
@@ -141,8 +147,34 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Parse the text as SSML-lite markup (break, emphasis, prosody, say-as).",
     )
+    speak.add_argument(
+        "--lexicon",
+        help="Pronunciation lexicon JSON file (word -> spoken spelling).",
+    )
 
     subparsers.add_parser("styles", help="List the speaking styles (for `speak --style`).")
+
+    lexicon_cmd = subparsers.add_parser(
+        "lexicon", help="Manage the pronunciation lexicon (word -> spoken spelling)."
+    )
+    lexicon_cmd.add_argument(
+        "--path",
+        help="Lexicon JSON file (default: ~/.voice-studio/lexicon.json).",
+    )
+    lexicon_sub = lexicon_cmd.add_subparsers(dest="lexicon_command")
+    lexicon_sub.add_parser("list", help="List every lexicon entry.")
+    lex_add = lexicon_sub.add_parser("add", help="Add a word -> spoken spelling entry.")
+    lex_add.add_argument("word", help="Word or phrase to pronounce differently.")
+    lex_add.add_argument("spelling", help="How it should be spoken (letters and spaces).")
+    lex_remove = lexicon_sub.add_parser("remove", help="Remove a lexicon entry.")
+    lex_remove.add_argument("word", help="Word or phrase to remove.")
+    lex_export = lexicon_sub.add_parser("export", help="Copy the lexicon to a JSON file.")
+    lex_export.add_argument("path", help="Destination JSON file.")
+    lex_import = lexicon_sub.add_parser("import", help="Merge entries from a lexicon JSON file.")
+    lex_import.add_argument("path", help="Lexicon JSON file to import.")
+    lex_import.add_argument(
+        "--overwrite", action="store_true", help="Replace entries with the same words."
+    )
 
     prosody = subparsers.add_parser(
         "prosody",
@@ -517,9 +549,14 @@ def _speak(args: argparse.Namespace) -> int:
     profile = _profile_from_args(args)
     if profile is None:
         return 2
+    lexicon = _load_lexicon_arg(args.lexicon)
+    if args.lexicon is not None and lexicon is None:
+        return 2
     model = VoiceModel.from_profile(profile)
     try:
-        result = speak(args.text, model, seed=args.seed, style=args.style, ssml=args.ssml)
+        result = speak(
+            args.text, model, seed=args.seed, style=args.style, ssml=args.ssml, lexicon=lexicon
+        )
     except (ValueError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -528,11 +565,100 @@ def _speak(args: argparse.Namespace) -> int:
     print(f"Speaking ({result.n_words} words, {result.duration_s:.1f}s): {result.text!r}")
     if args.ssml:
         print("SSML markup parsed (break, emphasis, prosody, say-as).")
+    if lexicon is not None and len(lexicon) > 0:
+        print(f"Pronunciation lexicon applied ({len(lexicon)} entries).")
     print(f"Style: {result.style}")
     print(f"Pitch: {result.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
     print(f"Similarity to reference voice: {result.similarity:.3f}")
     print(f"Spoken audio written to {args.out}")
     return 0
+
+
+def _lexicon_path(args: argparse.Namespace) -> str:
+    return args.path or str(default_lexicon_path())
+
+
+def _load_lexicon_arg(path: str | None) -> Lexicon | None:
+    """Load a --lexicon file; None means no lexicon requested.
+
+    Returns None (and prints an error) when the file cannot be loaded.
+    """
+    if path is None:
+        return None
+    try:
+        return load_lexicon(path)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"error: cannot load lexicon {path!r}: {exc}", file=sys.stderr)
+        return None
+
+
+def _read_lexicon_store(args: argparse.Namespace) -> Lexicon:
+    """Load the managed lexicon, or an empty one when it does not exist yet."""
+    try:
+        return load_lexicon(_lexicon_path(args))
+    except FileNotFoundError:
+        return Lexicon()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"error: cannot load lexicon {_lexicon_path(args)!r}: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+
+
+def _lexicon_cmd(args: argparse.Namespace) -> int:
+    if args.lexicon_command is None:
+        print("usage: voice-studio lexicon {list,add,remove,export,import} ...")
+        return 2
+    if args.lexicon_command == "list":
+        lexicon = _read_lexicon_store(args)
+        if not lexicon.entries:
+            print("Lexicon is empty — add an entry with `voice-studio lexicon add WORD SPELLING`.")
+            return 0
+        for word in sorted(lexicon.entries):
+            print(f"{word} -> {lexicon.entries[word]}")
+        return 0
+    if args.lexicon_command == "add":
+        lexicon = _read_lexicon_store(args)
+        try:
+            lexicon.add(args.word, args.spelling)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        save_lexicon(lexicon, _lexicon_path(args))
+        print(f"Added {args.word.lower()} -> {args.spelling.lower()} ({len(lexicon)} entries).")
+        return 0
+    if args.lexicon_command == "remove":
+        lexicon = _read_lexicon_store(args)
+        if not lexicon.remove(args.word):
+            print(f"error: {args.word!r} is not in the lexicon", file=sys.stderr)
+            return 2
+        save_lexicon(lexicon, _lexicon_path(args))
+        print(f"Removed {args.word.lower()} ({len(lexicon)} entries left).")
+        return 0
+    if args.lexicon_command == "export":
+        lexicon = _read_lexicon_store(args)
+        save_lexicon(lexicon, args.path)
+        print(f"Exported {len(lexicon)} entries to {args.path}")
+        return 0
+    if args.lexicon_command == "import":
+        lexicon = _read_lexicon_store(args)
+        try:
+            incoming = load_lexicon(args.path)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"error: cannot load lexicon {args.path!r}: {exc}", file=sys.stderr)
+            return 2
+        added = replaced = 0
+        for word, spelling in incoming.entries.items():
+            if word in lexicon.entries and not args.overwrite:
+                continue
+            if word in lexicon.entries:
+                replaced += 1
+            else:
+                added += 1
+            lexicon.entries[word] = spelling
+        save_lexicon(lexicon, _lexicon_path(args))
+        print(f"Imported {added} new, {replaced} replaced ({len(lexicon)} entries total).")
+        return 0
+    print(f"error: unknown lexicon command {args.lexicon_command!r}", file=sys.stderr)
+    return 2
 
 
 def _list_styles(args: argparse.Namespace) -> int:
@@ -894,6 +1020,8 @@ def main(argv=None) -> int:
         return _clone(args)
     if args.command == "speak":
         return _speak(args)
+    if args.command == "lexicon":
+        return _lexicon_cmd(args)
     if args.command == "styles":
         return _list_styles(args)
     if args.command == "prosody":

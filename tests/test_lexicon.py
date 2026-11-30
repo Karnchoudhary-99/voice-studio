@@ -95,3 +95,54 @@ def test_save_load_round_trip(tmp_path):
 def test_apostrophe_keys():
     lex = Lexicon(entries={"o'clock": "oh clock"})
     assert apply_lexicon("It is five o'clock.", lex) == "It is five oh clock."
+
+
+# --- TTS integration -----------------------------------------------------
+
+
+def test_normalize_applies_lexicon():
+    from voice_studio.tts import normalize_text
+
+    lex = Lexicon(entries={"sql": "sequel"})
+    assert normalize_text("I know SQL.", lex) == "i know sequel."
+    # No lexicon: the letters are spoken as-is.
+    assert normalize_text("I know SQL.") == "i know sql."
+
+
+def test_plan_segments_use_lexicon_spelling():
+    from voice_studio.synth import SPEAKER_A
+    from voice_studio.tts import plan_segments
+
+    lex = Lexicon(entries={"sql": "sequel"})
+    letters = "".join(s.text for s in plan_segments("SQL", SPEAKER_A, lexicon=lex))
+    assert letters == "sequel"
+
+
+def test_speak_reports_lexicon_text_and_longer_audio(model_b=None):
+    from voice_studio.clone import VoiceModel
+    from voice_studio.analyze import analyze_reference
+    from voice_studio.tts import speak
+
+    profile = analyze_reference("examples/samples/speaker-b-1.wav", name="speaker-b").profile
+    model = VoiceModel.from_profile(profile)
+    lex = Lexicon(entries={"sql": "sequel"})
+    plain = speak("SQL", model, seed=1)
+    with_lex = speak("SQL", model, seed=1, lexicon=lex)
+    assert plain.text == "sql"
+    assert with_lex.text == "sequel"
+    # "sequel" (6 letters) renders longer than "sql" (3 letters).
+    assert with_lex.duration_s > plain.duration_s
+    assert with_lex.similarity > 0.8
+
+
+def test_speak_ssml_with_lexicon():
+    from voice_studio.clone import VoiceModel
+    from voice_studio.analyze import analyze_reference
+    from voice_studio.tts import speak
+
+    profile = analyze_reference("examples/samples/speaker-b-1.wav", name="speaker-b").profile
+    model = VoiceModel.from_profile(profile)
+    lex = Lexicon(entries={"sql": "sequel"})
+    result = speak('I know <emphasis level="strong">SQL</emphasis>.', model, seed=1, ssml=True, lexicon=lex)
+    assert "sequel" in result.text
+    assert "sql" not in result.text.replace("sequel", "")

@@ -9,7 +9,9 @@ another API client.
   reference-quality verdict) and save it to the library.
 - **Library** — list the saved voices, pick one to speak/clone/verify
   with.
-- **Speak** — type text, pick a style, optionally parse it as SSML
+- **Speak** — type text, pick a style, optionally parse it as SSML,
+  add a pronunciation lexicon (``word=spelling`` pairs) and tick
+  audio effects (echo, reverb, fade, loudness)
   markup, hear the cloned voice in the browser and download the WAV.
 - **Clone** — reshape a recording into the selected voice.
 - **Verify** — check a clip against the selected voice.
@@ -104,6 +106,17 @@ library, or analyse a new reference first.</p>
     <div>
       <label for="speak-ssml">SSML markup</label>
       <label><input id="speak-ssml" type="checkbox"> Parse text as SSML</label>
+    </div>
+    <div>
+      <label for="speak-lexicon">Pronunciation lexicon</label>
+      <input id="speak-lexicon" type="text" placeholder="SQL=sequel, Muse=myooz" value="">
+    </div>
+    <div>
+      <label>Audio effects</label>
+      <label><input class="speak-effect" type="checkbox" value="echo"> Echo</label>
+      <label><input class="speak-effect" type="checkbox" value="reverb"> Reverb</label>
+      <label><input class="speak-effect" type="checkbox" value="fade"> Fade</label>
+      <label><input class="speak-effect" type="checkbox" value="loudness"> Loudness</label>
     </div>
   </div>
   <button id="speak-btn" type="button">Speak</button>
@@ -272,6 +285,21 @@ $("speak-btn").addEventListener("click", async () => {
     if (Number.isNaN(seed)) {
       throw new Error("seed must be an integer");
     }
+    // Lexicon entries are "word=spelling" pairs, comma-separated;
+    // an empty field sends no lexicon at all.
+    const lexicon = {};
+    const lexiconRaw = $("speak-lexicon").value.trim();
+    if (lexiconRaw) {
+      for (const part of lexiconRaw.split(",")) {
+        const eq = part.indexOf("=");
+        if (eq < 1 || !part.slice(eq + 1).trim()) {
+          throw new Error("lexicon entries look like word=spelling, separated by commas");
+        }
+        lexicon[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
+      }
+    }
+    const effects = [...document.querySelectorAll(".speak-effect:checked")]
+      .map((el) => el.value);
     setStatus("Speaking as " + voice + " …");
     const data = await apiCall("/v1/speak", {
       voice: voice,
@@ -279,11 +307,14 @@ $("speak-btn").addEventListener("click", async () => {
       style: $("speak-style").value,
       seed: seed,
       ssml: $("speak-ssml").checked,
+      lexicon: lexiconRaw ? lexicon : undefined,
+      effects: effects,
     });
     showAudio("speak-out", "speak-audio", "speak-download", data.wav_base64,
       "speak-result", {
         duration_s: data.duration_s, mean_f0: data.mean_f0,
         similarity: data.similarity, style: data.style, ssml: data.ssml,
+        lexicon_entries: data.lexicon_entries, effects: data.effects,
       });
     setStatus(
       "Spoke " + data.n_words + " words in " + data.duration_s.toFixed(1)

@@ -36,6 +36,7 @@ from voice_studio.library import (
 from voice_studio.morph import morph_profiles
 from voice_studio.quality import assess_file
 from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
+from voice_studio.style import STYLES, list_styles
 from voice_studio.tts import speak
 from voice_studio.verify import (
     DEFAULT_VERIFY_THRESHOLD,
@@ -125,10 +126,20 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         help="Speaker profile JSON (from `analyze --save`), or omit with --voice.",
     )
-    speak.add_argument("text", help="Text to speak.")
-    speak.add_argument("--out", required=True, help="Path for the spoken WAV output.")
+    speak.add_argument("text", nargs="?", help="Text to speak.")
+    speak.add_argument("--out", help="Path for the spoken WAV output.")
     speak.add_argument("--seed", type=int, default=0, help="Random seed (default 0).")
     speak.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
+    speak.add_argument(
+        "--style",
+        default="neutral",
+        help="Speaking style: neutral, happy, excited, sad, angry or calm (default neutral).",
+    )
+    speak.add_argument(
+        "--list-styles",
+        action="store_true",
+        help="List the speaking styles and exit.",
+    )
 
     evaluate = subparsers.add_parser("evaluate", help="Score a WAV file against a speaker profile.")
     evaluate.add_argument(
@@ -480,18 +491,27 @@ def _clone(args: argparse.Namespace) -> int:
 
 
 def _speak(args: argparse.Namespace) -> int:
+    if args.list_styles:
+        for name in list_styles():
+            preset = STYLES[name]
+            print(f"{name:<9} {preset.description}")
+        return 0
+    if not args.text or not args.out:
+        print("error: speak needs <text> and --out <path>", file=sys.stderr)
+        return 2
     profile = _profile_from_args(args)
     if profile is None:
         return 2
     model = VoiceModel.from_profile(profile)
     try:
-        result = speak(args.text, model, seed=args.seed)
-    except ValueError as exc:
+        result = speak(args.text, model, seed=args.seed, style=args.style)
+    except (ValueError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     write_wav(args.out, result.samples, TARGET_SAMPLE_RATE)
     print(describe_model(model))
     print(f"Speaking ({result.n_words} words, {result.duration_s:.1f}s): {result.text!r}")
+    print(f"Style: {result.style}")
     print(f"Pitch: {result.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
     print(f"Similarity to reference voice: {result.similarity:.3f}")
     print(f"Spoken audio written to {args.out}")

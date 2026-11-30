@@ -339,3 +339,44 @@ def test_load_job_file_rejects_unknown_verify_field(tmp_path):
     path = _write_jobs(tmp_path, [{"type": "verify"}])
     with pytest.raises(ValueError, match="missing required field"):
         load_job_file(path)
+
+
+def test_run_batch_speak_with_style(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [
+            {
+                "type": "speak",
+                "text": "Hello, Mars.",
+                "out": "sad.wav",
+                "style": "sad",
+            }
+        ],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.results[0].measurements["style"] == "sad"
+    assert "sad style" in result.results[0].summary
+    plain = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hello, Mars.", "out": "plain.wav"}],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    plain_result = run_batch(load_job_file(plain), library)
+    assert plain_result.passed
+    assert (
+        result.results[0].measurements["duration_s"]
+        > plain_result.results[0].measurements["duration_s"]
+    )
+
+
+def test_batch_speak_non_string_style_is_rejected(tmp_path):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hi.", "out": "x.wav", "style": 3}],
+    )
+    with pytest.raises(ValueError, match="speak.*'style' must be a style name string"):
+        load_job_file(path)

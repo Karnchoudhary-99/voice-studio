@@ -654,7 +654,7 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 | POST | `/v1/analyze` | `{"wav_base64": "...", "name": "alice"}` → speaker profile + quality report |
 | POST | `/v1/compare` | `{"wav_a_base64": "...", "wav_b_base64": "..."}` → similarity + verdict |
 | POST | `/v1/clone` | `{"voice": "alice"` or `"profile": {...}`, `"wav_base64": "..."}` → cloned WAV + measurements |
-| POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements; optional `"style"` and `"prosody"` (base64 WAV) |
+| POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements; optional `"style"`, `"ssml"`, `"lexicon"` (word -> spelling), `"effects"` (echo/reverb/fade/loudness) and `"prosody"` (base64 WAV) |
 | POST | `/v1/evaluate` | `{"voice": "alice", "wav_base64": "..."}` → the four evaluation axes |
 | POST | `/v1/verify` | `{"voice": "alice", "wav_base64": "...", "threshold": 0.85}` → similarity, threshold, accepted |
 
@@ -680,7 +680,9 @@ The API also serves a browser page at `GET /` — open
 studio is clickable: analyse a reference WAV (with its quality
 verdict), save the voice to the library, pick a voice, speak text in
 it with any of the six styles (or tick "Parse text as SSML" to steer
-the delivery with break/emphasis/prosody/say-as markup), clone a
+the delivery with break/emphasis/prosody/say-as markup), add a
+pronunciation lexicon (`SQL=sequel, Muse=myooz`) and tick audio
+effects (echo, reverb, fade, loudness), clone a
 recording, or verify a clip — with audio playback and WAV download
 in the page.
 

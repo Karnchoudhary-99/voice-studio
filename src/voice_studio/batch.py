@@ -19,6 +19,7 @@ A job file is JSON::
 Task types:
 
 - ``speak`` — speak ``text`` in a cloned voice; writes a WAV.
+  Optional ``"style"`` picks a speaking style (default neutral).
 - ``clone`` — reshape base recording ``wav`` toward a voice; writes a WAV.
 - ``analyze`` — analyse one or more reference clips into a profile; writes JSON.
 - ``evaluate`` — score a WAV against a voice; writes a Markdown report
@@ -116,6 +117,8 @@ def _validate_task(raw: object, index: int) -> BatchTask:
         raise ValueError(f"job {index} ({kind}): missing required field(s): {', '.join(missing)}")
     if kind == "speak" and not isinstance(raw["text"], str):
         raise ValueError(f"job {index} (speak): 'text' must be a string")
+    if kind == "speak" and "style" in raw and not isinstance(raw["style"], str):
+        raise ValueError(f"job {index} (speak): 'style' must be a style name string")
     if kind == "analyze" and not isinstance(raw["wav"], (str, list)):
         raise ValueError(f"job {index} (analyze): 'wav' must be a path or a list of paths")
     return BatchTask(index=index, kind=kind, fields=dict(raw))
@@ -318,7 +321,10 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
     out_path = job.output_path(out)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     result = speak(
-        task.get("text"), VoiceModel.from_profile(profile), seed=int(task.get("seed", 0))
+        task.get("text"),
+        VoiceModel.from_profile(profile),
+        seed=int(task.get("seed", 0)),
+        style=task.get("style", "neutral"),
     )
     write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
     return TaskResult(
@@ -327,7 +333,8 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
         status="ok",
         summary=(
             f"spoke {result.n_words} words in {profile.name!r} "
-            f"({result.duration_s:.1f}s, similarity {result.similarity:.3f})"
+            f"({result.duration_s:.1f}s, {result.style} style, "
+            f"similarity {result.similarity:.3f})"
         ),
         out=out_path,
         measurements={
@@ -335,6 +342,7 @@ def _run_speak(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRes
             "duration_s": round(result.duration_s, 2),
             "mean_f0": round(result.mean_f0, 1),
             "similarity": round(result.similarity, 3),
+            "style": result.style,
         },
     )
 

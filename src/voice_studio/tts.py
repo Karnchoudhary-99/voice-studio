@@ -121,6 +121,68 @@ def _sentence_ends(text: str) -> list[int]:
     return [i for i, ch in enumerate(text) if ch in ".?!"]
 
 
+def _plan_text(
+    normalised: str,
+    spec: SpeakerSpec,
+    style: StylePreset,
+    tempo: float = 1.0,
+    pitch_factor: float = 1.0,
+    energy: float = 1.0,
+) -> list[Segment]:
+    """Plan one already-normalised stretch of text.
+
+    ``tempo`` divides every duration, ``pitch_factor`` multiplies
+    the sentence contour and ``energy`` scales the segment loudness
+    — the per-run delivery knobs SSML sets (see
+    :func:`plan_ssml_segments`). Plain :func:`plan_segments` calls
+    this with the defaults, so its output is unchanged.
+    """
+    ends = _sentence_ends(normalised)
+    segments: list[Segment] = []
+    # Position of each character inside its sentence, for the contour.
+    sentence_start = 0
+    for index, ch in enumerate(normalised):
+        if ch in ".?!":
+            duration = SENTENCE_PAUSE * style.pause_scale / style.tempo / tempo
+            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
+            sentence_start = index + 1
+            continue
+        if ch == ",":
+            duration = COMMA_PAUSE * style.pause_scale / style.tempo / tempo
+            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
+            continue
+        if ch == " ":
+            duration = WORD_GAP / style.tempo / tempo
+            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
+            continue
+        # Pitch contour: where are we inside the current sentence?
+        sentence_end = next((e for e in ends if e >= index), len(normalised))
+        span = max(sentence_end - sentence_start, 1)
+        progress = (index - sentence_start) / span
+        end_mark = normalised[sentence_end] if sentence_end < len(normalised) else "."
+        if end_mark == "?":
+            f0_factor = 1.0 + 0.25 * progress
+        elif end_mark == ".":
+            f0_factor = 1.0 - 0.15 * progress
+        else:
+            f0_factor = 1.0
+        # A style widens or flattens the contour around 1.0.
+        f0_factor = 1.0 + (f0_factor - 1.0) * style.pitch_range
+        f0_factor *= pitch_factor
+        if ch in VOWEL_FORMANTS:
+            f1, f2 = VOWEL_FORMANTS[ch]
+            formants = (f1, f2, spec.formants[2])
+            duration = VOWEL_DURATION / style.tempo / tempo
+            segments.append(Segment("vowel", ch, duration, formants, f0_factor, energy))
+        elif ch in FRICATIVES:
+            duration = FRICATIVE_DURATION / style.tempo / tempo
+            segments.append(Segment("fricative", ch, duration, spec.formants, f0_factor, energy))
+        else:
+            duration = VOICED_CONSONANT_DURATION / style.tempo / tempo
+            segments.append(Segment("voiced", ch, duration, spec.formants, f0_factor, energy))
+    return segments
+
+
 def plan_segments(
     text: str,
     spec: SpeakerSpec,
@@ -142,48 +204,43 @@ def plan_segments(
     """
     normalised = normalize_text(text)
     style = parse_style(style)
-    ends = _sentence_ends(normalised)
+    return _plan_text(normalised, spec, style)
+
+
+def plan_ssml_segments(
+    runs: list,
+    spec: SpeakerSpec,
+    style: StylePreset | str | None = None,
+) -> list[Segment]:
+    """Plan SSML runs (:mod:`voice_studio.ssml`) into one segment plan.
+
+    Each run is planned with its own tempo/pitch/energy, with its
+    break pauses inserted around it. Runs are planned independently,
+    so the sentence contour restarts at each run boundary — a break
+    or a markup change is a natural place for the contour to reset.
+    """
+    from voice_studio.ssml import SsmlRun
+
+    style = parse_style(style)
     segments: list[Segment] = []
-    # Position of each character inside its sentence, for the contour.
-    sentence_start = 0
-    for index, ch in enumerate(normalised):
-        if ch in ".?!":
-            duration = SENTENCE_PAUSE * style.pause_scale / style.tempo
-            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
-            sentence_start = index + 1
-            continue
-        if ch == ",":
-            duration = COMMA_PAUSE * style.pause_scale / style.tempo
-            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
-            continue
-        if ch == " ":
-            duration = WORD_GAP / style.tempo
-            segments.append(Segment("pause", ch, duration, spec.formants, 1.0))
-            continue
-        # Pitch contour: where are we inside the current sentence?
-        sentence_end = next((e for e in ends if e >= index), len(normalised))
-        span = max(sentence_end - sentence_start, 1)
-        progress = (index - sentence_start) / span
-        end_mark = normalised[sentence_end] if sentence_end < len(normalised) else "."
-        if end_mark == "?":
-            f0_factor = 1.0 + 0.25 * progress
-        elif end_mark == ".":
-            f0_factor = 1.0 - 0.15 * progress
-        else:
-            f0_factor = 1.0
-        # A style widens or flattens the contour around 1.0.
-        f0_factor = 1.0 + (f0_factor - 1.0) * style.pitch_range
-        if ch in VOWEL_FORMANTS:
-            f1, f2 = VOWEL_FORMANTS[ch]
-            formants = (f1, f2, spec.formants[2])
-            duration = VOWEL_DURATION / style.tempo
-            segments.append(Segment("vowel", ch, duration, formants, f0_factor))
-        elif ch in FRICATIVES:
-            duration = FRICATIVE_DURATION / style.tempo
-            segments.append(Segment("fricative", ch, duration, spec.formants, f0_factor))
-        else:
-            duration = VOICED_CONSONANT_DURATION / style.tempo
-            segments.append(Segment("voiced", ch, duration, spec.formants, f0_factor))
+    for run in runs:
+        if not isinstance(run, SsmlRun):
+            raise TypeError("runs must be SsmlRun objects from voice_studio.ssml")
+        if run.break_before_s > 0:
+            segments.append(Segment("pause", "", run.break_before_s, spec.formants, 1.0))
+        if run.text:
+            segments.extend(
+                _plan_text(
+                    run.text,
+                    spec,
+                    style,
+                    tempo=run.tempo,
+                    pitch_factor=run.pitch_factor,
+                    energy=run.energy,
+                )
+            )
+        if run.break_after_s > 0:
+            segments.append(Segment("pause", "", run.break_after_s, spec.formants, 1.0))
     return segments
 
 
@@ -262,6 +319,7 @@ class SpeakResult:
     similarity: float
     adapted_spec: SpeakerSpec
     style: str = "neutral"
+    ssml: bool = False
 
 
 def speak(
@@ -271,6 +329,7 @@ def speak(
     sample_rate: int = TARGET_SAMPLE_RATE,
     base_spec: SpeakerSpec = SPEAKER_A,
     style: StylePreset | str | None = None,
+    ssml: bool = False,
 ) -> SpeakResult:
     """Speak ``text`` in ``model``'s cloned voice.
 
@@ -283,11 +342,24 @@ def speak(
     changes the delivery — pitch shift, contour range, tempo, energy
     and pauses — without changing whose voice it is; ``None`` speaks
     neutral, exactly as before styles existed.
+
+    ``ssml=True`` parses ``text`` as SSML-lite markup (see
+    :mod:`voice_studio.ssml`): breaks, emphasis, prosody rate/pitch
+    and say-as steer the delivery inside the text. With ``ssml=False``
+    (the default) the text is spoken exactly as before — angle
+    brackets are dropped by normalisation, never interpreted.
     """
-    normalised = normalize_text(text)
     style = parse_style(style)
     adapted = adapt_speaker_spec(base_spec, model, seed=seed, sample_rate=sample_rate)
-    segments = plan_segments(normalised, adapted, style=style)
+    if ssml:
+        from voice_studio.ssml import parse_ssml
+
+        runs = parse_ssml(text)
+        normalised = " ".join(run.text for run in runs if run.text)
+        segments = plan_ssml_segments(runs, adapted, style=style)
+    else:
+        normalised = normalize_text(text)
+        segments = plan_segments(normalised, adapted, style=style)
     # The style's pitch shift moves the whole voice by semitones.
     pitch_shift = 2.0 ** (style.pitch_shift_semitones / 12.0)
     samples = render_segments(segments, adapted, seed, sample_rate, pitch_shift)
@@ -306,4 +378,5 @@ def speak(
         similarity=similarity,
         adapted_spec=adapted,
         style=style.name,
+        ssml=ssml,
     )

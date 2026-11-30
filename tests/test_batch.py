@@ -435,3 +435,27 @@ def test_load_job_file_rejects_bad_speak_lexicon(tmp_path):
     )
     with pytest.raises(ValueError, match="'lexicon' is invalid"):
         load_job_file(path)
+
+
+def test_run_batch_speak_with_effects(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hello, Mars.", "out": "echo.wav", "effects": ["echo"]}],
+        defaults={"voice": "Alice"},
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.n_ok == 1
+    assert "effects echo" in result.results[0].summary
+    samples, rate = load_wav(str(tmp_path / "out" / "echo.wav"))
+    assert rate == SR and len(samples) > SR
+
+
+def test_load_job_file_rejects_bad_speak_effects(tmp_path):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "speak", "text": "Hi.", "out": "x.wav", "effects": ["flanger"]}],
+    )
+    with pytest.raises(ValueError, match="'effects' is invalid"):
+        load_job_file(path)

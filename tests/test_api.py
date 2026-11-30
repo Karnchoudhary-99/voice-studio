@@ -469,3 +469,36 @@ def test_speak_bad_lexicon_is_400(api, alice):
         api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "lexicon": "sequel"}
     )
     assert response.status == 400
+
+
+def test_speak_effects_lengthen_audio(api, alice):
+    plain = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hello Mars."})
+    assert plain.status == 200
+    echoed = _call(
+        api, "POST", "/v1/speak", {"profile": alice, "text": "Hello Mars.", "effects": ["echo"]}
+    )
+    assert echoed.status == 200
+    assert echoed.payload["effects"] == ["echo"]
+    assert echoed.payload["duration_s"] > plain.payload["duration_s"]
+
+
+def test_speak_bad_effect_is_400(api, alice):
+    response = _call(
+        api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "effects": ["flanger"]}
+    )
+    assert response.status == 400
+    response = _call(
+        api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "effects": "echo"}
+    )
+    assert response.status == 400
+
+
+def test_speak_prosody_plus_effects_is_400(api, alice):
+    base = _utterance(SPEAKER_B, seed=2)
+    response = _call(
+        api,
+        "POST",
+        "/v1/speak",
+        {"profile": alice, "text": "Hi.", "prosody": _wav_b64(base), "effects": ["echo"]},
+    )
+    assert response.status == 400

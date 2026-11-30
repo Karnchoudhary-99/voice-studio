@@ -96,6 +96,31 @@ def main() -> int:
                 f"POST /v1/speak: {spoken['n_words']} words, "
                 f"{spoken['duration_s']:.1f} s, similarity {spoken['similarity']:.3f}"
             )
+
+            # The speak form's new controls ride the same endpoint:
+            # a lexicon plus an effects chain.
+            assert "speak-lexicon" in html
+            assert 'class="speak-effect"' in html
+            status, body, _ = _request(
+                base + "/v1/speak",
+                {
+                    "voice": "alice",
+                    "text": "I know SQL.",
+                    "lexicon": {"SQL": "sequel"},
+                    "effects": ["echo"],
+                },
+            )
+            assert status == 200, body
+            spoken = json.loads(body)
+            assert spoken["text"] == "i know sequel."
+            assert spoken["lexicon_entries"] == 1
+            assert spoken["effects"] == ["echo"]
+            samples, rate = load_wav_bytes(base64.b64decode(spoken["wav_base64"]))
+            assert rate == SAMPLE_RATE and len(samples) > 0
+            print(
+                f"POST /v1/speak (lexicon + echo): {spoken['text']!r}, "
+                f"{spoken['duration_s']:.1f} s, similarity {spoken['similarity']:.3f}"
+            )
             print(f"\nOpen the Web UI at {base}/")
             return 0
         finally:

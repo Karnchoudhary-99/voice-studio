@@ -64,8 +64,8 @@ def test_web_ui_covers_every_workflow(api):
     # The speak form sends the SSML checkbox to POST /v1/speak.
     assert 'ssml: $("speak-ssml").checked' in html
     # The speak form sends the lexicon field and the ticked effects.
-    assert 'lexicon: lexiconRaw ? lexicon : undefined' in html
-    assert 'effects: effects' in html
+    assert "lexicon: lexiconRaw ? lexicon : undefined" in html
+    assert "effects: effects" in html
     assert 'document.querySelectorAll(".speak-effect:checked")' in html
 
 

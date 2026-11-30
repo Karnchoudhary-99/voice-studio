@@ -16,7 +16,8 @@ can be driven from another process, a web page, or a curl tour:
 - ``POST /v1/speak`` — speak text in a cloned voice, with an optional
   speaking style (``"style"``: neutral/happy/excited/sad/angry/calm),
   optional SSML-lite markup (``"ssml"``: true — break, emphasis,
-  prosody, say-as) or an optional prosody source recording
+  prosody, say-as), an optional pronunciation lexicon (``"lexicon"``:
+  word -> spoken spelling) or an optional prosody source recording
   (``"prosody"``: base64 WAV). SSML and prosody cannot combine: both
   steer delivery, so the request is rejected instead of guessing.
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
@@ -52,6 +53,7 @@ from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
+from voice_studio.lexicon import Lexicon
 from voice_studio.prosody import speak_with_prosody
 from voice_studio.style import parse_style
 from voice_studio.tts import speak
@@ -365,6 +367,15 @@ class VoiceStudioApi:
         ssml = data.get("ssml", False)
         if not isinstance(ssml, bool):
             raise ApiError(400, "field 'ssml' must be a boolean")
+        lexicon = None
+        if "lexicon" in data and data["lexicon"] is not None:
+            raw_lexicon = data["lexicon"]
+            if not isinstance(raw_lexicon, dict):
+                raise ApiError(400, "field 'lexicon' must be an object of word -> spelling")
+            try:
+                lexicon = Lexicon(entries=raw_lexicon)
+            except (ValueError, TypeError) as exc:
+                raise ApiError(400, f"field 'lexicon' is invalid: {exc}") from exc
         has_prosody = "prosody" in data and data["prosody"] is not None
         if ssml and has_prosody:
             raise ApiError(400, "fields 'ssml' and 'prosody' cannot be combined")
@@ -379,7 +390,7 @@ class VoiceStudioApi:
                 style=style,
             )
         else:
-            result = speak(text, model, seed=seed, style=style, ssml=ssml)
+            result = speak(text, model, seed=seed, style=style, ssml=ssml, lexicon=lexicon)
         return Response(
             200,
             {
@@ -393,6 +404,7 @@ class VoiceStudioApi:
                 "similarity": result.similarity,
                 "style": result.style,
                 "ssml": result.ssml,
+                "lexicon_entries": len(lexicon.entries) if lexicon is not None else 0,
                 "prosody": "prosody" in data and data["prosody"] is not None,
                 "voice": describe_model(model),
             },

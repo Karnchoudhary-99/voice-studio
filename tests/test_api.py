@@ -562,5 +562,7 @@ def test_dialogue_bad_options_are_400(api, tmp_path):
     _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
     script = "[alice] Hello."
     assert _call(api, "POST", "/v1/dialogue", {"script": script, "gap_s": -1}).status == 400
-    assert _call(api, "POST", "/v1/dialogue", {"script": script, "crossfade_ms": "fast"}).status == 400
+    assert (
+        _call(api, "POST", "/v1/dialogue", {"script": script, "crossfade_ms": "fast"}).status == 400
+    )
     assert _call(api, "POST", "/v1/dialogue", {"script": script, "seed": 1.5}).status == 400

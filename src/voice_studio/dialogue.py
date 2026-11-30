@@ -138,7 +138,7 @@ def parse_dialogue_script(text: str) -> list[DialogueLine]:
     malformed tag, or for a turn with no words.
     """
     if not isinstance(text, str):
-        raise ValueError("dialogue script must be a string")
+        raise TypeError("dialogue script must be a string")
     lines: list[DialogueLine] = []
     pending: DialogueLine | None = None
 
@@ -166,9 +166,7 @@ def parse_dialogue_script(text: str) -> list[DialogueLine]:
         elif stripped.startswith("["):
             raise ValueError(f"line {lineno}: malformed voice tag {stripped!r}")
         elif pending is None:
-            raise ValueError(
-                f"line {lineno}: text before any [voice] tag: {stripped!r}"
-            )
+            raise ValueError(f"line {lineno}: text before any [voice] tag: {stripped!r}")
         else:
             # Continuation line: appends to the previous turn.
             pending = DialogueLine(
@@ -186,7 +184,7 @@ def _crossfade_join(
     head: np.ndarray, tail: np.ndarray, crossfade_ms: float, sample_rate: int
 ) -> np.ndarray:
     """Overlap ``tail`` onto the end of ``head`` with a linear crossfade."""
-    overlap = int(round(crossfade_ms / 1000.0 * sample_rate))
+    overlap = round(crossfade_ms / 1000.0 * sample_rate)
     overlap = max(0, min(overlap, len(head), len(tail)))
     if overlap == 0:
         return np.concatenate([head, tail])
@@ -228,8 +226,7 @@ def render_dialogue(
         except KeyError as exc:
             available = ", ".join(library.names()) or "(library is empty)"
             raise ValueError(
-                f"voice {line.voice!r} is not in the library "
-                f"(available: {available})"
+                f"voice {line.voice!r} is not in the library (available: {available})"
             ) from exc
         model = VoiceModel.from_profile(profile)
         try:
@@ -241,12 +238,12 @@ def render_dialogue(
             joined = spoken.samples
         elif crossfade_ms > 0:
             # The new turn starts where the overlap begins.
-            overlap = int(round(crossfade_ms / 1000.0 * sample_rate))
+            overlap = round(crossfade_ms / 1000.0 * sample_rate)
             overlap = max(0, min(overlap, len(joined), len(spoken.samples)))
             start_s = (len(joined) - overlap) / sample_rate
             joined = _crossfade_join(joined, spoken.samples, crossfade_ms, sample_rate)
         else:
-            gap = np.zeros(int(round(gap_s * sample_rate)), dtype=np.float32)
+            gap = np.zeros(round(gap_s * sample_rate), dtype=np.float32)
             start_s = (len(joined) + len(gap)) / sample_rate
             joined = np.concatenate([joined, gap, spoken.samples])
         results.append(

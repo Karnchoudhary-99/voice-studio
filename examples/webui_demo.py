@@ -88,9 +88,7 @@ def main() -> int:
             from voice_studio.synth import SPEAKER_B
 
             bob_wav = _wav_b64(SPEAKER_B, seed=1)
-            status, body, _ = _request(
-                base + "/v1/analyze", {"wav_base64": bob_wav, "name": "bob"}
-            )
+            status, body, _ = _request(base + "/v1/analyze", {"wav_base64": bob_wav, "name": "bob"})
             assert status == 200, body
             status, body, _ = _request(
                 base + "/v1/voices", {"profile": json.loads(body)["profile"]}

@@ -30,7 +30,14 @@ def test_root_serves_the_web_ui(api):
 def test_web_ui_covers_every_workflow(api):
     html = WEBUI_HTML
     # Every studio operation the page drives must be wired to an endpoint.
-    for endpoint in ("/v1/analyze", "/v1/voices", "/v1/speak", "/v1/clone", "/v1/verify", "/v1/dialogue"):
+    for endpoint in (
+        "/v1/analyze",
+        "/v1/voices",
+        "/v1/speak",
+        "/v1/clone",
+        "/v1/verify",
+        "/v1/dialogue",
+    ):
         assert endpoint in html
     # Every control the page promises must exist in the markup.
     for element_id in (

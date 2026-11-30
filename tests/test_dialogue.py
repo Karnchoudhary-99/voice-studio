@@ -42,7 +42,9 @@ def test_parse_basic():
     lines = parse_dialogue_script(SCRIPT)
     assert len(lines) == 3
     assert lines[0] == DialogueLine(voice="alice", text="Hello, Bob. Did you see the launch?")
-    assert lines[1] == DialogueLine(voice="bob", text="I did! The whole dome was shaking.", style="excited")
+    assert lines[1] == DialogueLine(
+        voice="bob", text="I did! The whole dome was shaking.", style="excited"
+    )
     # The third turn wraps onto a continuation line.
     assert lines[2].text == "Then we should watch the replay tonight after dinner."
 
@@ -78,7 +80,7 @@ def test_parse_empty_script_rejected():
 
 
 def test_parse_non_string_rejected():
-    with pytest.raises(ValueError, match="must be a string"):
+    with pytest.raises(TypeError, match="must be a string"):
         parse_dialogue_script(None)  # type: ignore[arg-type]
 
 
@@ -99,9 +101,7 @@ def test_render_two_voices(library):
     assert result.lines[1].mean_f0 > 160
     assert result.mean_similarity > 0.8
     # Turn 2 starts after turn 1 plus the 0.4 s gap.
-    assert result.lines[1].start_s == pytest.approx(
-        result.lines[0].duration_s + 0.4, abs=0.05
-    )
+    assert result.lines[1].start_s == pytest.approx(result.lines[0].duration_s + 0.4, abs=0.05)
 
 
 def test_render_gap_and_crossfade_durations(library):
@@ -167,7 +167,10 @@ def test_cli_dialogue_ok(tmp_path, library, capsys):
     out = tmp_path / "dialogue.wav"
     from voice_studio.cli import main
 
-    assert main(["--library", str(tmp_path / "library"), "dialogue", str(script), "--out", str(out)]) == 0
+    assert (
+        main(["--library", str(tmp_path / "library"), "dialogue", str(script), "--out", str(out)])
+        == 0
+    )
     assert out.exists() and out.stat().st_size > 0
     captured = capsys.readouterr().out
     assert "2 turns" in captured
@@ -204,7 +207,16 @@ def test_cli_dialogue_unknown_voice(tmp_path, library):
     from voice_studio.cli import main
 
     assert (
-        main(["--library", str(tmp_path / "library"), "dialogue", str(script), "--out", str(tmp_path / "d.wav")])
+        main(
+            [
+                "--library",
+                str(tmp_path / "library"),
+                "dialogue",
+                str(script),
+                "--out",
+                str(tmp_path / "d.wav"),
+            ]
+        )
         == 2
     )
 

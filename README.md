@@ -21,6 +21,8 @@ reference recording, then speak any text in that voice.
 - [x] Voice morphing (blend two profiles into a new voice)
 - [x] Speaker identification (rank a clip against every library voice)
 - [x] Reference quality assessment (score a recording before cloning: verdict, issues, tips)
+- [x] Speaking styles (happy/excited/sad/angry/calm delivery: pitch, tempo, energy, pauses)
+- [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 
 ## Design
 
@@ -206,6 +208,33 @@ deterministic for a fixed seed. One more thing the tests caught:
 tabs were stripped before whitespace was collapsed, gluing words
 together — whitespace is normalised before unsupported characters
 are dropped now.
+
+### Speaking styles
+
+The same voice can deliver a line six ways — a style changes *how*
+it speaks (pitch, tempo, energy, pauses), never *whose* voice it is:
+
+```bash
+# List the styles, then speak one line happily:
+voice-studio styles
+voice-studio speak bob.json "Hello world!" --out happy.wav --style happy
+```
+
+| style | pitch | tempo | energy | pauses |
+| --- | ---: | ---: | ---: | ---: |
+| neutral | ±0 st | 1.00x | 1.00x | 1.0x |
+| happy | +2 st | 1.15x | 1.10x | 0.8x |
+| excited | +3 st | 1.30x | 1.15x | 0.7x |
+| sad | −2 st | 0.80x | 0.70x | 1.6x |
+| angry | +1 st | 1.25x | 1.15x | 0.6x |
+| calm | −1 st | 0.90x | 0.80x | 1.3x |
+
+Styles also work in the API (`POST /v1/speak` takes a `"style"`
+field) and in batch jobs (a speak task takes `"style"`). Measured
+on speaker B — one sentence, all six styles — duration spans
+4.79–8.80 s and pitch 169–226 Hz, while similarity to B never drops
+below 0.90 (full table in `docs/style-baseline.md`, demo in
+`examples/style_demo.py`).
 
 ## Voice library
 

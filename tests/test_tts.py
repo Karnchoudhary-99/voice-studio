@@ -127,3 +127,93 @@ def test_speak_different_seed_changes_phases(model_b):
     second = speak("hello world", model_b, seed=7)
     assert not np.array_equal(first.samples, second.samples)
     assert first.duration_s == second.duration_s
+
+
+# --- Speaking styles ---------------------------------------------------
+
+
+def test_plan_neutral_style_is_unchanged():
+    plain = plan_segments("hello, world.", SPEAKER_A)
+    styled = plan_segments("hello, world.", SPEAKER_A, style="neutral")
+    assert [(s.kind, s.text, s.duration_s, s.f0_factor) for s in plain] == [
+        (s.kind, s.text, s.duration_s, s.f0_factor) for s in styled
+    ]
+
+
+def test_plan_tempo_shortens_segments():
+    text = "hello world"
+    neutral = plan_segments(text, SPEAKER_A)
+    fast = plan_segments(text, SPEAKER_A, style="excited")
+    slow = plan_segments(text, SPEAKER_A, style="sad")
+    total = lambda segs: sum(s.duration_s for s in segs)
+    assert total(fast) < total(neutral) < total(slow)
+    # Excited tempo 1.3 and sad tempo 0.8 scale the letter durations.
+    assert total(fast) == pytest.approx(total(neutral) / 1.3, rel=0.02)
+    assert total(slow) == pytest.approx(total(neutral) / 0.8, rel=0.02)
+
+
+def test_plan_pause_scale_stretches_sentence_pauses():
+    text = "hi. bye."
+    neutral = plan_segments(text, SPEAKER_A)
+    sad = plan_segments(text, SPEAKER_A, style="sad")
+    pauses = lambda segs: [s for s in segs if s.kind == "pause" and s.text == "."]
+    for plain, styled in zip(pauses(neutral), pauses(sad)):
+        # Sad pauses are 1.6x, then divided by the 0.8 tempo: 2.0x total.
+        assert styled.duration_s == pytest.approx(plain.duration_s * 2.0, rel=1e-9)
+
+
+def test_plan_pitch_range_widens_the_question_rise():
+    neutral = plan_segments("is it?", SPEAKER_A)
+    excited = plan_segments("is it?", SPEAKER_A, style="excited")
+    calm = plan_segments("is it?", SPEAKER_A, style="calm")
+    last_vowel = lambda segs: [s for s in segs if s.kind == "vowel"][-1]
+    assert last_vowel(excited).f0_factor > last_vowel(neutral).f0_factor
+    assert last_vowel(calm).f0_factor < last_vowel(neutral).f0_factor
+    # Excited range 2.0 doubles the rise above 1.0.
+    rise = last_vowel(neutral).f0_factor - 1.0
+    assert last_vowel(excited).f0_factor == pytest.approx(1.0 + 2.0 * rise, rel=1e-9)
+
+
+def test_plan_unknown_style_raises():
+    with pytest.raises(ValueError, match="unknown speaking style"):
+        plan_segments("hello", SPEAKER_A, style="robotic")
+
+
+def test_speak_style_changes_pitch_and_duration(model_b):
+    text = "hello world, this is a test"
+    neutral = speak(text, model_b)
+    happy = speak(text, model_b, style="happy")
+    sad = speak(text, model_b, style="sad")
+    assert happy.style == "happy"
+    assert sad.style == "sad"
+    # Happy shifts pitch up ~2 semitones, sad shifts it down; the
+    # measured mean F0 shows most of the shift (the whole-clip
+    # tracker and the sentence contour dilute it a little).
+    assert happy.mean_f0 > neutral.mean_f0 * 1.05
+    assert sad.mean_f0 < neutral.mean_f0 * 0.95
+    # Happy is faster, sad is slower.
+    assert happy.duration_s < neutral.duration_s < sad.duration_s
+
+
+def test_speak_style_energy_moves_peak_level(model_b):
+    text = "hello world"
+    loud = speak(text, model_b, style="excited")
+    quiet = speak(text, model_b, style="sad")
+    assert np.max(np.abs(loud.samples)) > np.max(np.abs(quiet.samples))
+    assert np.max(np.abs(loud.samples)) == pytest.approx(0.99, abs=0.02)
+    assert np.max(np.abs(quiet.samples)) == pytest.approx(0.63, abs=0.02)
+
+
+def test_speak_style_keeps_the_voice(model_b):
+    # A style changes delivery, not identity: similarity stays high.
+    for style in ("happy", "sad", "angry", "calm", "excited"):
+        result = speak("hello world, this is a test", model_b, style=style)
+        assert result.similarity > 0.75, style
+
+
+def test_speak_accepts_a_preset_object(model_b):
+    from voice_studio.style import STYLES
+
+    result = speak("hello world", model_b, style=STYLES["calm"])
+    assert result.style == "calm"
+    assert result.duration_s > speak("hello world", model_b).duration_s

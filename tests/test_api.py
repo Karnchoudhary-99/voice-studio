@@ -310,3 +310,29 @@ def test_verify_errors(api, alice):
         {"profile": alice, "wav_base64": _wav_b64(clip), "threshold": "high"},
     )
     assert response.status == 400
+
+
+def test_speak_style_changes_delivery(api, alice):
+    plain = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hello from Mars."})
+    happy = _call(
+        api, "POST", "/v1/speak", {"profile": alice, "text": "Hello from Mars.", "style": "happy"}
+    )
+    assert plain.status == 200 and happy.status == 200
+    assert plain.payload["style"] == "neutral"
+    assert happy.payload["style"] == "happy"
+    assert happy.payload["mean_f0"] > plain.payload["mean_f0"]
+    assert happy.payload["duration_s"] < plain.payload["duration_s"]
+    assert happy.payload["similarity"] > 0.7
+
+
+def test_speak_unknown_style_is_400(api, alice):
+    response = _call(
+        api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "style": "robotic"}
+    )
+    assert response.status == 400
+    assert "unknown speaking style" in response.payload["error"]
+
+
+def test_speak_non_string_style_is_400(api, alice):
+    response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "style": 3})
+    assert response.status == 400

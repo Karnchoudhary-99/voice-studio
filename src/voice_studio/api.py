@@ -11,7 +11,8 @@ can be driven from another process, a web page, or a curl tour:
 - ``POST /v1/analyze`` — analyse a reference clip into a profile.
 - ``POST /v1/compare`` — similarity between two reference clips.
 - ``POST /v1/clone`` — reshape a recording into a cloned voice.
-- ``POST /v1/speak`` — speak text in a cloned voice.
+- ``POST /v1/speak`` — speak text in a cloned voice, with an optional
+  speaking style (``"style"``: neutral/happy/excited/sad/angry/calm).
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
 - ``POST /v1/verify`` — accept/reject a clip against a claimed voice.
 
@@ -45,6 +46,7 @@ from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
+from voice_studio.style import parse_style
 from voice_studio.tts import speak
 from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
 
@@ -331,8 +333,15 @@ class VoiceStudioApi:
         seed = data.get("seed", 0)
         if not isinstance(seed, int) or isinstance(seed, bool):
             raise ApiError(400, "field 'seed' must be an integer")
+        style_name = data.get("style", "neutral")
+        if not isinstance(style_name, str):
+            raise ApiError(400, "field 'style' must be a style name string")
+        try:
+            style = parse_style(style_name)
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
         model = VoiceModel.from_profile(profile)
-        result = speak(text, model, seed=seed)
+        result = speak(text, model, seed=seed, style=style)
         return Response(
             200,
             {
@@ -344,6 +353,7 @@ class VoiceStudioApi:
                 "mean_f0": result.mean_f0,
                 "target_f0": model.mean_f0,
                 "similarity": result.similarity,
+                "style": result.style,
                 "voice": describe_model(model),
             },
         )

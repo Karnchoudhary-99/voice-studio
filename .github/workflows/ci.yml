@@ -32,3 +32,4 @@ jobs:
       - run: python examples/multi_reference_demo.py
       - run: python examples/formant_demo.py
       - run: python examples/quality_demo.py
+      - run: python examples/style_demo.py

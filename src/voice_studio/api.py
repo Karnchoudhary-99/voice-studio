@@ -50,8 +50,8 @@ from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
-from voice_studio.style import parse_style
 from voice_studio.prosody import speak_with_prosody
+from voice_studio.style import parse_style
 from voice_studio.tts import speak
 from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
 from voice_studio.webui import WEBUI_HTML

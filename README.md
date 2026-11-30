@@ -23,6 +23,7 @@ reference recording, then speak any text in that voice.
 - [x] Reference quality assessment (score a recording before cloning: verdict, issues, tips)
 - [x] Speaking styles (happy/excited/sad/angry/calm delivery: pitch, tempo, energy, pauses)
 - [x] Web UI (browser page at `/`: analyse, library, speak, clone, verify — no build step, no CDN)
+- [x] Prosody transfer (borrow a recording's pitch + energy contour for a spoken line)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 
 ## Design
@@ -236,6 +237,32 @@ on speaker B — one sentence, all six styles — duration spans
 4.79–8.80 s and pitch 169–226 Hz, while similarity to B never drops
 below 0.90 (full table in `docs/style-baseline.md`, demo in
 `examples/style_demo.py`).
+
+### Prosody transfer
+
+A style is a preset; a prosody transfer is a recording. Give
+`speak` a source utterance and the text is delivered with that
+recording's melody — its pitch rises and falls and its loud and soft
+parts — while the voice stays the cloned one:
+
+```bash
+# Speak a line in Bob's voice with Alice's question-like rise:
+voice-studio prosody alice-question.wav bob.json \
+  --text "Hello world, can you hear me?" --out spoken.wav
+```
+
+The contour is stored relative to the source's median pitch, so it
+transfers onto any voice without dragging the target's pitch up or
+down to the source's. The API takes the same source as a
+`"prosody"` base64 WAV on `POST /v1/speak`. Measured on speaker B
+with a source rising 150 → 300 Hz: the output's first half sits at
+151 Hz and its second half at 237 Hz (neutral: 180 → 202 Hz), mean
+pitch barely moves (190 → 191 Hz), and similarity to B stays 0.900
+(full table in `docs/prosody-baseline.md`, demo in
+`examples/prosody_demo.py`). Only pitch and energy transfer — rhythm
+is still the planner's own, so a fast source does not make the output
+fast, and sources under 0.5 s or with too little voiced speech are
+refused rather than transferred badly.
 
 ## Voice library
 
@@ -529,7 +556,7 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 | POST | `/v1/analyze` | `{"wav_base64": "...", "name": "alice"}` → speaker profile + quality report |
 | POST | `/v1/compare` | `{"wav_a_base64": "...", "wav_b_base64": "..."}` → similarity + verdict |
 | POST | `/v1/clone` | `{"voice": "alice"` or `"profile": {...}`, `"wav_base64": "..."}` → cloned WAV + measurements |
-| POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements |
+| POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements; optional `"style"` and `"prosody"` (base64 WAV) |
 | POST | `/v1/evaluate` | `{"voice": "alice", "wav_base64": "..."}` → the four evaluation axes |
 | POST | `/v1/verify` | `{"voice": "alice", "wav_base64": "...", "threshold": 0.85}` → similarity, threshold, accepted |
 

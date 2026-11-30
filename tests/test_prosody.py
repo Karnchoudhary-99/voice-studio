@@ -33,7 +33,9 @@ def _ramp_utterance(
     f0 = np.linspace(f0_start, f0_end, n)
     phase = 2 * np.pi * np.cumsum(f0) / SR
     harmonics = np.arange(1, N_HARMONICS + 1, dtype=np.float64)
-    weights = formant_weight(harmonics * ((f0_start + f0_end) / 2.0), SPEAKER_B.formants) / harmonics
+    weights = (
+        formant_weight(harmonics * ((f0_start + f0_end) / 2.0), SPEAKER_B.formants) / harmonics
+    )
     signal = sum(w * np.sin(h * phase) for h, w in zip(harmonics, weights))
     signal = signal * np.linspace(amp_start, amp_end, n)
     peak = float(np.max(np.abs(signal)))
@@ -56,9 +58,7 @@ def _bob_model(tmp_path) -> VoiceModel:
     # syllabic reference scores ~0.93 — the ramp is a prosody source,
     # not a voice reference.
     reference = tmp_path / "reference-b.wav"
-    write_wav(
-        str(reference), synthesize_utterance(SPEAKER_B, duration_s=3.0, seed=1), SR
-    )
+    write_wav(str(reference), synthesize_utterance(SPEAKER_B, duration_s=3.0, seed=1), SR)
     profile = analyze_reference(str(reference), name="bob").profile
     return VoiceModel.from_profile(profile)
 

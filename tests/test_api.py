@@ -346,7 +346,9 @@ def _ramp_utterance(f0_start, f0_end, duration_s=2.5):
     f0 = np.linspace(f0_start, f0_end, n)
     phase = 2 * np.pi * np.cumsum(f0) / SR
     harmonics = np.arange(1, N_HARMONICS + 1, dtype=np.float64)
-    weights = formant_weight(harmonics * ((f0_start + f0_end) / 2.0), SPEAKER_B.formants) / harmonics
+    weights = (
+        formant_weight(harmonics * ((f0_start + f0_end) / 2.0), SPEAKER_B.formants) / harmonics
+    )
     signal = sum(w * np.sin(h * phase) for h, w in zip(harmonics, weights))
     peak = float(np.max(np.abs(signal)))
     return (signal * (0.8 / peak)).astype(np.float32)

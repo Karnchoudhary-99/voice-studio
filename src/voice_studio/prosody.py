@@ -117,9 +117,7 @@ def extract_prosody(
     samples = np.asarray(samples, dtype=np.float64)
     duration_s = len(samples) / TARGET_SAMPLE_RATE
     if duration_s < MIN_DURATION_S:
-        raise ValueError(
-            f"prosody source is too short ({duration_s:.2f}s, need {MIN_DURATION_S}s)"
-        )
+        raise ValueError(f"prosody source is too short ({duration_s:.2f}s, need {MIN_DURATION_S}s)")
     frames = frame_signal(samples, TARGET_SAMPLE_RATE, frame_ms=FRAME_MS, hop_ms=HOP_MS)
     if len(frames) == 0:
         raise ValueError("prosody source has no analysable frames")
@@ -133,10 +131,10 @@ def extract_prosody(
             f"({voiced_fraction:.0%} voiced, need {MIN_VOICED_FRACTION:.0%})"
         )
     median_f0 = float(np.median(f0s[voiced]))
-    semitones = np.where(
-        voiced, 12.0 * np.log2(np.maximum(f0s, 1e-6) / median_f0), 0.0
+    semitones = np.where(voiced, 12.0 * np.log2(np.maximum(f0s, 1e-6) / median_f0), 0.0)
+    semitones = np.clip(
+        _interpolate_unvoiced(semitones, voiced), -MAX_SEMITONE_OFFSET, MAX_SEMITONE_OFFSET
     )
-    semitones = np.clip(_interpolate_unvoiced(semitones, voiced), -MAX_SEMITONE_OFFSET, MAX_SEMITONE_OFFSET)
     median_energy = float(np.median(energies[voiced]))
     energy_db = 10.0 * np.log10(np.maximum(energies, 1e-12) / max(median_energy, 1e-12))
     energy_db = np.clip(_interpolate_unvoiced(energy_db, voiced), -MAX_ENERGY_DB, MAX_ENERGY_DB)
@@ -220,7 +218,9 @@ def speak_with_prosody(
     peak = min(0.99, 0.9 * style.energy)
     samples = peak_normalize(samples, peak=peak)
     mean_f0, _ = measure_voice(samples, TARGET_SAMPLE_RATE)
-    similarity = float(cosine_similarity(embed_samples(samples, TARGET_SAMPLE_RATE), model.embedding))
+    similarity = float(
+        cosine_similarity(embed_samples(samples, TARGET_SAMPLE_RATE), model.embedding)
+    )
     return SpeakResult(
         samples=samples,
         sample_rate=TARGET_SAMPLE_RATE,

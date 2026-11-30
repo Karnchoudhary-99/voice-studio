@@ -619,7 +619,5 @@ def test_cli_speak_bad_effect_returns_error(tmp_path, capsys):
     profile = tmp_path / "alice.json"
     assert main(["analyze", wav, "--name", "alice", "--save", str(profile)]) == 0
     out = tmp_path / "bad.wav"
-    assert (
-        main(["speak", str(profile), "Hello.", "--out", str(out), "--effect", "flanger"]) == 2
-    )
+    assert main(["speak", str(profile), "Hello.", "--out", str(out), "--effect", "flanger"]) == 2
     assert "error:" in capsys.readouterr().err

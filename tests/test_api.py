@@ -487,9 +487,7 @@ def test_speak_bad_effect_is_400(api, alice):
         api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "effects": ["flanger"]}
     )
     assert response.status == 400
-    response = _call(
-        api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "effects": "echo"}
-    )
+    response = _call(api, "POST", "/v1/speak", {"profile": alice, "text": "Hi.", "effects": "echo"})
     assert response.status == 400
 
 

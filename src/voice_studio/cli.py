@@ -56,6 +56,7 @@ from voice_studio.morph import morph_profiles
 from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.prosody import extract_prosody, speak_with_prosody
 from voice_studio.quality import assess_file
+from voice_studio.repl import run_repl
 from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
 from voice_studio.style import STYLES, list_styles
 from voice_studio.tts import speak
@@ -519,6 +520,15 @@ def build_parser() -> argparse.ArgumentParser:
     bundle_import.add_argument("file", help="Bundle file to import.")
     bundle_import.add_argument(
         "--overwrite", action="store_true", help="Replace a voice with the same name."
+    )
+
+    repl_cmd = subparsers.add_parser(
+        "repl", help="Interactive mode: try the studio one command at a time."
+    )
+    repl_cmd.add_argument(
+        "--out-dir",
+        default="repl-out",
+        help="Directory for spoken/cloned WAVs (default repl-out).",
     )
     return parser
 
@@ -1085,6 +1095,10 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _repl(args: argparse.Namespace) -> int:
+    return run_repl(_library(args), out_dir=args.out_dir)
+
+
 def _library(args: argparse.Namespace) -> VoiceLibrary:
     return VoiceLibrary(args.library or default_library_dir())
 
@@ -1330,6 +1344,8 @@ def main(argv=None) -> int:
         return _library_cmd(args)
     if args.command == "bundle":
         return _bundle_cmd(args)
+    if args.command == "repl":
+        return _repl(args)
     if args.list_voices:
         library = _library(args)
         voices = library.list_voices()

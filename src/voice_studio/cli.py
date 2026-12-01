@@ -57,7 +57,7 @@ from voice_studio.narration import parse_narration_document, render_narration, t
 from voice_studio.prosody import extract_prosody, speak_with_prosody
 from voice_studio.quality import assess_file
 from voice_studio.repl import run_repl
-from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
+from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, resolve_token, serve
 from voice_studio.style import STYLES, list_styles
 from voice_studio.tts import speak
 from voice_studio.verify import (
@@ -360,6 +360,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve_cmd.add_argument("--host", default=DEFAULT_HOST, help="Bind host (default 127.0.0.1).")
     serve_cmd.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port (default 8000).")
+    serve_cmd.add_argument(
+        "--token",
+        default=None,
+        help="Require 'Authorization: Bearer <token>' on every /v1/* route "
+        "(or set VOICE_STUDIO_TOKEN instead, so the secret stays out of shell history).",
+    )
+    serve_cmd.add_argument(
+        "--token-file",
+        default=None,
+        help="Read the API token from this file (first line, stripped) — "
+        "an alternative to --token that keeps the secret out of argv.",
+    )
 
     batch_cmd = subparsers.add_parser(
         "batch", help="Run a JSON job file of speak/clone/analyze/evaluate tasks."
@@ -1091,7 +1103,26 @@ def _batch(args: argparse.Namespace) -> int:
 
 
 def _serve(args: argparse.Namespace) -> int:
-    serve(host=args.host, port=args.port, library=_library(args))
+    token = args.token
+    if args.token_file is not None:
+        if token is not None:
+            print("error: --token and --token-file cannot be combined", file=sys.stderr)
+            return 2
+        try:
+            with open(args.token_file, encoding="utf-8") as handle:
+                token = handle.readline().strip()
+        except OSError as exc:
+            print(f"error: cannot read --token-file: {exc}", file=sys.stderr)
+            return 2
+        if not token:
+            print("error: --token-file is empty", file=sys.stderr)
+            return 2
+    serve(
+        host=args.host,
+        port=args.port,
+        library=_library(args),
+        token=resolve_token(token),
+    )
     return 0
 
 

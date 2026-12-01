@@ -48,6 +48,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from voice_studio.audio import TARGET_SAMPLE_RATE
+from voice_studio.clone import VoiceModel, adapt_speaker_spec
+from voice_studio.lexicon import Lexicon
+from voice_studio.style import StylePreset
+from voice_studio.synth import SPEAKER_A, SpeakerSpec
+from voice_studio.tts import normalize_text, plan_segments
+
 __all__ = [
     "NarrationChapter",
     "NarrationChapterResult",
@@ -56,6 +63,7 @@ __all__ = [
     "NarrationResult",
     "WordTiming",
     "parse_narration_document",
+    "word_timings",
 ]
 
 # @voice alice  — or  @style excited. Names follow the library's
@@ -304,3 +312,56 @@ def parse_narration_document(text: str) -> NarrationDocument:
     if not chapters:
         raise ValueError("narration document has no chapters")
     return NarrationDocument(title=title, chapters=tuple(chapters))
+
+
+# --- Word timings --------------------------------------------------------
+
+
+def word_timings(
+    text: str,
+    model: VoiceModel,
+    style: StylePreset | str | None = None,
+    seed: int = 0,
+    sample_rate: int = TARGET_SAMPLE_RATE,
+    lexicon: Lexicon | None = None,
+    base_spec: SpeakerSpec = SPEAKER_A,
+) -> list[WordTiming]:
+    """When each word of ``text`` starts and ends in the spoken audio.
+
+    The timings come from the same segment plan :func:`voice_studio.tts.speak`
+    renders, so they line up with the audio exactly — a word starts at
+    its first letter segment and ends at its last, with the comma and
+    sentence pauses counted as gaps between words, not part of them.
+    A punctuation-only token (``...``) has no letters and gets no
+    timing, but it still consumes its slot, so later words stay aligned.
+
+    Timings are exact for the plain ``speak`` path. Audio effects are
+    not applied here, so a narration rendered with effects would drift
+    from these timings — narration does not apply effects.
+    """
+    normalised = normalize_text(text, lexicon=lexicon)
+    adapted = adapt_speaker_spec(base_spec, model, seed=seed, sample_rate=sample_rate)
+    segments = plan_segments(normalised, adapted, style=style, lexicon=lexicon)
+    words = normalised.split()
+    timings: list[WordTiming] = []
+    index = 0
+    start: float | None = None
+    end = 0.0
+    t = 0.0
+    for segment in segments:
+        if segment.kind == "pause":
+            if segment.text == " " and index < len(words):
+                # A space closes the current word (if it had letters).
+                if start is not None:
+                    timings.append(WordTiming(words[index], start, end))
+                index += 1
+                start = None
+            t += segment.duration_s
+            continue
+        if start is None:
+            start = t
+        t += segment.duration_s
+        end = t
+    if start is not None and index < len(words):
+        timings.append(WordTiming(words[index], start, end))
+    return timings

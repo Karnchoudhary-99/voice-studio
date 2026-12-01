@@ -1,5 +1,7 @@
 """Tests for long-form narration: document parsing, word timings, rendering."""
 
+import itertools
+
 import pytest
 
 from voice_studio.analyze import analyze_reference
@@ -8,6 +10,7 @@ from voice_studio.library import VoiceLibrary
 from voice_studio.narration import (
     NarrationChapter,
     parse_narration_document,
+    word_timings,
 )
 from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
 
@@ -115,3 +118,56 @@ def test_parse_empty_document_rejected():
 def test_parse_non_string_rejected():
     with pytest.raises(TypeError, match="must be a string"):
         parse_narration_document(None)
+
+
+# --- Word timings --------------------------------------------------------
+
+
+def _model(library, name="alice"):
+    from voice_studio.clone import VoiceModel
+
+    return VoiceModel.from_profile(library.get(name).profile)
+
+
+def test_word_timings_basic(library):
+    timings = word_timings("Hello world.", _model(library))
+    assert [timing.word for timing in timings] == ["hello", "world."]
+    assert timings[0].start_s == 0.0
+    assert timings[0].end_s > timings[0].start_s
+    # The sentence pause after "world." is a gap, not part of the word.
+    assert timings[1].start_s > timings[0].end_s
+    assert timings[1].end_s > timings[1].start_s
+
+
+def test_word_timings_match_spoken_audio(library):
+    from voice_studio.tts import speak
+
+    model = _model(library)
+    text = "The dome lights came on at dawn."
+    spoken = speak(text, model)
+    timings = word_timings(text, model)
+    assert len(timings) == len(text.split())
+    # Every word ends before the audio does (the trailing sentence
+    # pause is silence after the last word), and the words tile the
+    # spoken stretch in order without overlaps.
+    assert timings[-1].end_s < spoken.duration_s
+    for first, second in itertools.pairwise(timings):
+        assert first.end_s <= second.start_s
+
+
+def test_word_timings_slow_style_is_longer(library):
+    model = _model(library)
+    neutral = word_timings("Hello world.", model, style="neutral")
+    sad = word_timings("Hello world.", model, style="sad")
+    assert sad[-1].end_s > neutral[-1].end_s
+
+
+def test_word_timings_punctuation_only_token_skipped(library):
+    timings = word_timings("Hello ... world.", _model(library))
+    assert [timing.word for timing in timings] == ["hello", "world."]
+    assert timings[1].start_s > timings[0].end_s
+
+
+def test_word_timings_unspeakable_text_rejected(library):
+    with pytest.raises(ValueError, match="nothing speakable"):
+        word_timings("... !!!", _model(library))

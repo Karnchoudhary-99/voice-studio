@@ -12,6 +12,7 @@ Usage: python examples/bundle_demo.py
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import tempfile
@@ -48,8 +49,15 @@ def main_demo() -> int:
         imported = import_bundle(bundle, fresh)
         original = library.get("Alice").profile
         similarity = cosine_similarity(original.embedding, imported.profile.embedding)
-        print(f"Round trip: {imported.name!r}, embedding similarity {similarity:.3f}")
-        assert similarity == 1.0
+        print(f"Round trip: {imported.name!r}, embedding similarity {similarity:.6f}")
+        # The round trip is lossless, but cosine similarity is a float
+        # dot product of two unit vectors — summation order varies by
+        # platform, so identical vectors can score 0.9999999999999999
+        # instead of exactly 1.0 (this exact assert failed one CI run
+        # on main while passing everywhere else). The test suite
+        # already uses pytest.approx for the same reason; the demo
+        # matches it with an explicit 1e-9 tolerance.
+        assert math.isclose(similarity, 1.0, abs_tol=1e-9), similarity
 
         model_a = VoiceModel.from_profile(original)
         model_b = VoiceModel.from_profile(imported.profile)

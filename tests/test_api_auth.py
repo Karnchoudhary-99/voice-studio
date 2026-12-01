@@ -38,17 +38,13 @@ def test_locked_api_rejects_missing_token(locked_api):
 
 
 def test_locked_api_rejects_wrong_token(locked_api):
-    response = _call(
-        locked_api, "GET", "/v1/voices", {"authorization": "Bearer not-the-token"}
-    )
+    response = _call(locked_api, "GET", "/v1/voices", {"authorization": "Bearer not-the-token"})
     assert response.status == 401
     assert response.payload == {"error": "unauthorized"}
 
 
 def test_locked_api_rejects_non_bearer_scheme(locked_api):
-    response = _call(
-        locked_api, "GET", "/v1/voices", {"authorization": f"Basic {TOKEN}"}
-    )
+    response = _call(locked_api, "GET", "/v1/voices", {"authorization": f"Basic {TOKEN}"})
     assert response.status == 401
 
 
@@ -58,17 +54,13 @@ def test_locked_api_rejects_bare_token_without_scheme(locked_api):
 
 
 def test_locked_api_accepts_correct_bearer_token(locked_api):
-    response = _call(
-        locked_api, "GET", "/v1/voices", {"authorization": f"Bearer {TOKEN}"}
-    )
+    response = _call(locked_api, "GET", "/v1/voices", {"authorization": f"Bearer {TOKEN}"})
     assert response.status == 200
     assert response.payload == {"voices": []}
 
 
 def test_bearer_scheme_is_case_insensitive(locked_api):
-    response = _call(
-        locked_api, "GET", "/v1/voices", {"authorization": f"bEaReR {TOKEN}"}
-    )
+    response = _call(locked_api, "GET", "/v1/voices", {"authorization": f"bEaReR {TOKEN}"})
     assert response.status == 200
 
 
@@ -76,9 +68,7 @@ def test_auth_runs_before_routing(locked_api):
     # An unknown /v1/* route is 401 without a token, not 404: the
     # guard must not leak which routes exist.
     assert _call(locked_api, "GET", "/v1/nope").status == 401
-    response = _call(
-        locked_api, "GET", "/v1/nope", {"authorization": f"Bearer {TOKEN}"}
-    )
+    response = _call(locked_api, "GET", "/v1/nope", {"authorization": f"Bearer {TOKEN}"})
     assert response.status == 404
 
 

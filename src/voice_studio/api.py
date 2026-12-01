@@ -194,9 +194,7 @@ class VoiceStudioApi:
     secret. An empty token is the same as no token (open API).
     """
 
-    def __init__(
-        self, library: VoiceLibrary | None = None, token: str | None = None
-    ) -> None:
+    def __init__(self, library: VoiceLibrary | None = None, token: str | None = None) -> None:
         # NB: `or` would discard an empty library — VoiceLibrary
         # defines __len__, so an empty one is falsy.
         self.library = library if library is not None else VoiceLibrary(default_library_dir())

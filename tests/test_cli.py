@@ -297,10 +297,11 @@ def test_cli_serve_wires_host_port_and_library(monkeypatch, tmp_path):
 
     seen = {}
 
-    def fake_serve(host, port, library):
+    def fake_serve(host, port, library, token=None):
         seen["host"] = host
         seen["port"] = port
         seen["library_path"] = str(library.path)
+        seen["token"] = token
 
     monkeypatch.setattr("voice_studio.cli.serve", fake_serve)
     assert main(["--library", str(tmp_path / "lib"), "serve", "--port", "8123"]) == 0
@@ -308,7 +309,29 @@ def test_cli_serve_wires_host_port_and_library(monkeypatch, tmp_path):
         "host": "127.0.0.1",
         "port": 8123,
         "library_path": str(tmp_path / "lib"),
+        "token": None,
     }
+
+    # --token is passed through to the server.
+    assert main(["--library", str(tmp_path / "lib"), "serve", "--token", "s3cret"]) == 0
+    assert seen["token"] == "s3cret"
+
+    # --token-file is read and passed through (first line, stripped).
+    token_file = tmp_path / "token.txt"
+    token_file.write_text("  file-token\nsecond line ignored\n")
+    assert (
+        main(
+            [
+                "--library",
+                str(tmp_path / "lib"),
+                "serve",
+                "--token-file",
+                str(token_file),
+            ]
+        )
+        == 0
+    )
+    assert seen["token"] == "file-token"
 
 
 def _profile_json(tmp_path, spec, seed, name):

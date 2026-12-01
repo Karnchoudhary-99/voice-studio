@@ -1,7 +1,5 @@
 """Unit tests for server token resolution — pure, no socket binding."""
 
-import os
-
 import pytest
 
 from voice_studio.server import TOKEN_ENV_VAR, resolve_token

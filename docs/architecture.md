@@ -81,10 +81,17 @@ server is exercised by `examples/api_demo.py` and `webui_demo.py`.
   `docs/`, and the limits they expose are written up in
   `CHANGELOG.md` and the README's "Honest limitations" section
   rather than smoothed over.
+- **Auth at the edge, not in the routes.** A configured API token
+  is checked once, before routing, so an unauthenticated caller
+  gets 401 without learning which routes exist; `GET /` and
+  `GET /health` stay public (the page is how a human reaches the
+  token box, the probe is how a load balancer checks liveness).
+  The token never appears in logs or error bodies, and comparison
+  uses `hmac.compare_digest`.
 
 ## Tests and demos
 
-- `tests/` — 547 pytest tests (unit + API handler + CLI + Web UI),
+- `tests/` — 617 pytest tests (unit + API handler + CLI + Web UI),
   run with `pytest -q` after `python examples/make_samples.py`
   (the sample WAVs are generated, not committed).
 - `examples/*_demo.py` — one runnable demo per feature, each with a

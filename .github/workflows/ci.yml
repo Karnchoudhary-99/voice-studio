@@ -54,3 +54,4 @@ jobs:
       - run: python examples/parallel_batch_demo.py
       - run: python examples/bundle_demo.py
       - run: python examples/repl_demo.py
+      - run: python examples/auth_demo.py

@@ -33,6 +33,11 @@ can be driven from another process, a web page, or a curl tour:
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
 - ``POST /v1/verify`` — accept/reject a clip against a claimed voice.
 
+Pass a token to :class:`VoiceStudioApi` (or ``--token`` to
+``voice-studio serve``) and every ``/v1/*`` route requires
+``Authorization: Bearer <token>``; ``GET /`` and ``GET /health``
+stay public.
+
 Audio travels as base64-encoded WAV bytes (``wav_base64`` fields),
 profiles as the same JSON ``SpeakerProfile.to_dict`` produces, so any
 HTTP client can use the API without a special codec. Routing lives in
@@ -47,6 +52,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import json
 from dataclasses import dataclass, field
 
@@ -93,6 +99,24 @@ class Request:
     path: str
     body: bytes = b""
     query: dict[str, str] = field(default_factory=dict)
+    # HTTP headers, keys lower-cased (the server adapter normalises
+    # them); only ``authorization`` is read today, for Bearer tokens.
+    headers: dict[str, str] = field(default_factory=dict)
+
+    def bearer_token(self) -> str | None:
+        """The token from an ``Authorization: Bearer <token>`` header.
+
+        Returns ``None`` when the header is absent or is not a Bearer
+        token — a missing header and a malformed one are both "no
+        credentials", not two different errors.
+        """
+        raw = self.headers.get("authorization")
+        if not raw:
+            return None
+        scheme, _, token = raw.partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            return None
+        return token.strip()
 
     def json_body(self) -> dict:
         """Parse the request body as a JSON object.
@@ -159,12 +183,22 @@ def _at_16k(samples, sample_rate: int):
 
 
 class VoiceStudioApi:
-    """The studio's HTTP routes, as a pure request/response handler."""
+    """The studio's HTTP routes, as a pure request/response handler.
 
-    def __init__(self, library: VoiceLibrary | None = None) -> None:
+    Pass ``token`` to require Bearer authentication on every ``/v1/*``
+    route: without the token (or with the wrong one) the API answers
+    401 ``{"error": "unauthorized"}`` and never touches the library.
+    ``GET /`` (the Web UI page) and ``GET /health`` (the liveness
+    probe) stay public — the page is how a human operator learns the
+    server is up, and a load balancer needs the probe without a
+    secret. An empty token is the same as no token (open API).
+    """
+
+    def __init__(self, library: VoiceLibrary | None = None, token: str | None = None) -> None:
         # NB: `or` would discard an empty library — VoiceLibrary
         # defines __len__, so an empty one is falsy.
         self.library = library if library is not None else VoiceLibrary(default_library_dir())
+        self.token = token or None
 
     # --- routing -----------------------------------------------------------
 
@@ -177,6 +211,20 @@ class VoiceStudioApi:
         except (AudioError, ValueError, KeyError) as exc:
             return Response(400, {"error": str(exc)})
 
+    def _require_auth(self, request: Request) -> None:
+        """Reject unauthenticated ``/v1/*`` requests (401).
+
+        No token configured means the API is open. With one configured,
+        the presented Bearer token must match exactly — compared with
+        :func:`hmac.compare_digest` so the check does not leak the
+        token through timing.
+        """
+        if self.token is None:
+            return
+        presented = request.bearer_token()
+        if presented is None or not hmac.compare_digest(presented, self.token):
+            raise ApiError(401, "unauthorized")
+
     def _route(self, request: Request) -> Response:
         method, path = request.method.upper(), request.path.rstrip("/") or "/"
         if method == "GET" and path == "/":
@@ -187,6 +235,8 @@ class VoiceStudioApi:
             )
         if method == "GET" and path == "/health":
             return Response(200, {"status": "ok", "version": __version__})
+        if path.startswith("/v1/"):
+            self._require_auth(request)
         if method == "GET" and path == "/v1/voices":
             return self._list_voices()
         if method == "POST" and path == "/v1/voices":

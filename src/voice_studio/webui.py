@@ -67,6 +67,17 @@ library, or analyse a new reference first.</p>
 
 <div id="status" role="status">Ready.</div>
 
+<section id="auth-section">
+  <h2>API token</h2>
+  <p class="muted">Only needed when the server was started with
+  <code>--token</code> (or <code>VOICE_STUDIO_TOKEN</code>). The token is
+  kept in this tab only (session storage) and sent as an
+  <code>Authorization: Bearer</code> header with every API call.</p>
+  <input id="api-token" type="password" placeholder="API token (leave blank if the server is open)" autocomplete="off">
+  <button id="save-token-btn" type="button">Save token</button>
+  <button id="clear-token-btn" type="button">Clear token</button>
+</section>
+
 <section id="library-section">
   <h2>1. Library — pick a voice</h2>
   <button id="refresh-voices" type="button">Refresh voices</button>
@@ -224,6 +235,14 @@ const statusEl = $("status");
 let selectedVoice = null;
 let lastProfile = null;
 
+// The API token (when the server requires one) lives in session
+// storage: it survives a reload of this tab, never touches disk,
+// and is cleared with the tab. Empty means "the server is open".
+function authHeaders() {
+  const token = sessionStorage.getItem("voice-studio-token") || "";
+  return token ? {"Authorization": "Bearer " + token} : {};
+}
+
 function setStatus(message, kind) {
   statusEl.textContent = message;
   statusEl.className = kind || "";
@@ -232,7 +251,7 @@ function setStatus(message, kind) {
 async function apiCall(path, body) {
   const response = await fetch(path, {
     method: "POST",
-    headers: {"Content-Type": "application/json"},
+    headers: Object.assign({"Content-Type": "application/json"}, authHeaders()),
     body: JSON.stringify(body),
   });
   const data = await response.json();
@@ -260,7 +279,7 @@ function showAudio(outId, audioId, downloadId, wavBase64, resultId, result) {
 
 async function refreshVoices() {
   try {
-    const response = await fetch("/v1/voices");
+    const response = await fetch("/v1/voices", {headers: authHeaders()});
     const data = await response.json();
     const box = $("voices");
     box.innerHTML = "";
@@ -525,6 +544,27 @@ $("narration-btn").addEventListener("click", async () => {
   } catch (err) {
     setStatus("Narration failed: " + err.message, "error");
   }
+});
+
+if (sessionStorage.getItem("voice-studio-token")) {
+  $("api-token").value = sessionStorage.getItem("voice-studio-token");
+}
+$("save-token-btn").addEventListener("click", () => {
+  const token = $("api-token").value.trim();
+  if (token) {
+    sessionStorage.setItem("voice-studio-token", token);
+    setStatus("API token saved for this tab.", "ok");
+  } else {
+    sessionStorage.removeItem("voice-studio-token");
+    setStatus("No token entered — the server is treated as open.", "ok");
+  }
+  refreshVoices();
+});
+$("clear-token-btn").addEventListener("click", () => {
+  sessionStorage.removeItem("voice-studio-token");
+  $("api-token").value = "";
+  setStatus("API token cleared for this tab.", "ok");
+  refreshVoices();
 });
 
 refreshVoices();

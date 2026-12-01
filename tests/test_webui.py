@@ -117,3 +117,29 @@ def test_health_still_returns_json(api):
     assert response.content_type == "application/json"
     assert response.raw_body is None
     assert response.payload["status"] == "ok"
+
+
+def test_web_ui_has_api_token_field():
+    html = WEBUI_HTML
+    # A password input for the token, save/clear buttons, session
+    # storage (tab-only, never disk), and the Bearer header on calls.
+    assert 'id="api-token"' in html
+    assert 'type="password"' in html
+    assert 'id="save-token-btn"' in html
+    assert 'id="clear-token-btn"' in html
+    assert 'sessionStorage.getItem("voice-studio-token")' in html
+    assert 'sessionStorage.setItem("voice-studio-token"' in html
+    assert '"Authorization": "Bearer " + token' in html
+    # Both fetch sites carry the header: the POST helper and the
+    # voices refresh.
+    assert 'headers: Object.assign({"Content-Type": "application/json"}, authHeaders())' in html
+    assert 'fetch("/v1/voices", {headers: authHeaders()})' in html
+
+
+def test_web_ui_still_public_when_api_locked(tmp_path):
+    # GET / stays public even with a token configured, so the page
+    # itself is how an operator reaches the token box.
+    locked = VoiceStudioApi(VoiceLibrary(tmp_path / "library"), token="s3cret")
+    response = _call(locked, "GET", "/")
+    assert response.status == 200
+    assert 'id="api-token"' in response.raw_body.decode("utf-8")

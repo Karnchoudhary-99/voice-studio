@@ -34,6 +34,7 @@ reference recording, then speak any text in that voice.
 - [x] Multi-speaker dialogue (scripted conversations in library voices, gap or crossfade joins)
 - [x] Long-form narration (multi-chapter documents in library voices, chapter index + SRT captions)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
+- [x] API token authentication (Bearer token on `/v1/*` — `--token` / `--token-file` / `VOICE_STUDIO_TOKEN`, Web UI token box)
 
 ## Design
 
@@ -842,6 +843,32 @@ Bodies over 64 MB are rejected with 413. The routing is a pure
 function (`VoiceStudioApi.handle`) with no socket involved, so the
 full API is unit-tested without binding a port; the live server is
 exercised by the curl tour in `examples/api.sh`.
+
+### API token authentication
+
+By default the API is open (it binds localhost only). To lock it
+down — e.g. when binding `0.0.0.0` — start the server with a token:
+
+```bash
+voice-studio serve --token "a-long-random-secret"
+# or keep the secret out of shell history entirely:
+VOICE_STUDIO_TOKEN="a-long-random-secret" voice-studio serve
+voice-studio serve --token-file ~/.voice-studio-token
+```
+
+With a token set, every `/v1/*` route requires
+`Authorization: Bearer <token>` and answers 401
+`{"error": "unauthorized"}` without (or with the wrong) one; the
+check runs before routing, so an unauthenticated caller cannot
+probe which routes exist. `GET /` (the Web UI page) and
+`GET /health` stay public — the page has its own token box at the
+top (saved in that tab only, via session storage) so the browser
+keeps working against a locked server.
+
+```bash
+# In-process tour of the three auth states (no server needed):
+python examples/auth_demo.py
+```
 
 ```bash
 # In-process tour of every endpoint (no server needed):

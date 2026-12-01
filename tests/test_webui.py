@@ -37,6 +37,7 @@ def test_web_ui_covers_every_workflow(api):
         "/v1/clone",
         "/v1/verify",
         "/v1/dialogue",
+        "/v1/narrate",
     ):
         assert endpoint in html
     # Every control the page promises must exist in the markup.
@@ -65,6 +66,14 @@ def test_web_ui_covers_every_workflow(api):
         "dialogue-crossfade",
         "dialogue-btn",
         "dialogue-audio",
+        "narration-document",
+        "narration-voice",
+        "narration-chapter-gap",
+        "narration-paragraph-gap",
+        "narration-srt",
+        "narration-btn",
+        "narration-audio",
+        "narration-srt-download",
     ):
         assert f'id="{element_id}"' in html
     # All four audio effects are offered as checkboxes.
@@ -83,6 +92,11 @@ def test_web_ui_covers_every_workflow(api):
     assert 'apiCall("/v1/dialogue"' in html
     assert "gap_s: gap" in html
     assert "crossfade_ms: crossfade" in html
+    # The narration form posts its document, gaps and SRT flag to POST /v1/narrate.
+    assert 'apiCall("/v1/narrate"' in html
+    assert "chapter_gap_s: chapterGap" in html
+    assert "paragraph_gap_s: paragraphGap" in html
+    assert 'srt: $("narration-srt").checked' in html
 
 
 def test_web_ui_has_no_external_dependencies():

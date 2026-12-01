@@ -169,7 +169,9 @@ class ReplSession:
         try:
             return handler(args)
         except (OSError, ValueError, KeyError, AudioError) as exc:
-            return f"error: {exc}"
+            # KeyError str() adds quotes around its message; unwrap it.
+            message = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+            return f"error: {message}"
 
 
 def run_repl(

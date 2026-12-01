@@ -126,3 +126,28 @@ def _read_profile(archive: zipfile.ZipFile, manifest: dict) -> LibraryEntry:
         return LibraryEntry.from_dict(json.loads(profile_bytes))
     except (ValueError, KeyError, TypeError) as exc:
         raise BundleError(f"bundle profile is not a valid voice: {exc}") from exc
+
+
+def import_bundle(
+    path: str | Path,
+    library: VoiceLibrary,
+    overwrite: bool = False,
+) -> LibraryEntry:
+    """Validate a bundle and add its voice to ``library``.
+
+    Checks the manifest (format + version), the profile checksum, and
+    that the profile parses as a voice; every reference WAV the
+    manifest lists must be present in the archive. A name already in
+    the library raises :class:`BundleError` unless ``overwrite`` is
+    set. Returns the stored entry.
+    """
+    manifest = describe_bundle(path)
+    with zipfile.ZipFile(path) as archive:
+        entry = _read_profile(archive, manifest)
+        for ref in manifest.get("references", []):
+            if ref not in archive.namelist():
+                raise BundleError(f"bundle lists missing reference: {ref}")
+    try:
+        return library.add(entry.profile, tags=list(entry.tags), notes=entry.notes, overwrite=overwrite)
+    except ValueError as exc:
+        raise BundleError(str(exc)) from exc

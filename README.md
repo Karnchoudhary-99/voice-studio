@@ -28,6 +28,7 @@ reference recording, then speak any text in that voice.
 - [x] Pronunciation lexicon (word/phrase -> spoken spelling, for names, acronyms and loanwords)
 - [x] Audio effects (echo, Schroeder reverb, fades, loudness normalisation for rendered speech)
 - [x] Multi-speaker dialogue (scripted conversations in library voices, gap or crossfade joins)
+- [x] Long-form narration (multi-chapter documents in library voices, chapter index + SRT captions)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 
 ## Design
@@ -396,6 +397,47 @@ the demo script (full table in `docs/dialogue-baseline.md`, demo in
 (10.1 s crossfaded), Alice 106–119 Hz against her 112 Hz target,
 Bob 200 Hz excited against his 190 Hz target, mean similarity
 0.921.
+
+### Long-form narration
+
+A whole document — chapters in different voices, like an audiobook
+— is a plain-text file with `# ` for the document title, `## ` for
+chapter headings, and `@voice` / `@style` directives that pick the
+voice and delivery for the chapter they sit in (or, placed before a
+heading, for the following chapter):
+
+```
+# Mars Log
+@voice alice
+@style calm
+
+## Chapter One: Arrival
+The dome lights came on at dawn. Nobody had slept.
+
+## Chapter Two: The Storm
+@voice bob
+@style excited
+Dust rolled over the ridge like a red tide.
+```
+
+```bash
+voice-studio narrate log.txt --out log.wav --index log.json --srt log.srt
+voice-studio narrate log.txt --out log.wav --voice alice --chapter-gap 1.5 --json
+```
+
+Lines starting with `#` (other than the title) are comments, blank
+lines are ignored, and consecutive non-blank lines inside a chapter
+join into one paragraph. Paragraphs join with 0.6 s of silence by
+default (`--paragraph-gap`), chapters with 1.0 s (`--chapter-gap`).
+The chapter index JSON lists every chapter with its start time,
+duration, word count, pitch and similarity, and the SRT file has one
+caption entry per sentence — the word timings come from the same
+segment plan the audio is rendered from, so the captions track the
+speech. Measured on the demo document (full table in
+`docs/narration-baseline.md`, demo in
+`examples/narration_demo.py`): 2 chapters, 57 words, 27.8 s, Alice
+calm 102 Hz against her 112 Hz target, Bob excited 192 Hz against
+his 190 Hz target, mean similarity 0.931.
 
 ## Voice library
 

@@ -42,6 +42,7 @@ from voice_studio.library import (
     describe_entry,
 )
 from voice_studio.morph import morph_profiles
+from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.prosody import extract_prosody, speak_with_prosody
 from voice_studio.quality import assess_file
 from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, serve
@@ -183,6 +184,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Overlap turns by this many milliseconds instead of leaving a gap.",
     )
     dialogue.add_argument("--json", action="store_true", help="Print the per-turn report as JSON.")
+
+    narrate = subparsers.add_parser(
+        "narrate",
+        help="Render a long-form narration document in library voices (## chapters).",
+    )
+    narrate.add_argument("document", help="Narration document file (see README).")
+    narrate.add_argument("--out", required=True, help="Path for the narration WAV output.")
+    narrate.add_argument("--voice", help="Default voice for chapters without an @voice directive.")
+    narrate.add_argument("--style", default="neutral", help="Default style (default neutral).")
+    narrate.add_argument("--seed", type=int, default=0, help="Random seed (default 0).")
+    narrate.add_argument(
+        "--chapter-gap",
+        type=float,
+        default=1.0,
+        help="Silence between chapters in seconds (default 1.0).",
+    )
+    narrate.add_argument(
+        "--paragraph-gap",
+        type=float,
+        default=0.6,
+        help="Silence between paragraphs in seconds (default 0.6).",
+    )
+    narrate.add_argument("--index", help="Path for the chapter index JSON output.")
+    narrate.add_argument("--srt", help="Path for the SRT captions output.")
+    narrate.add_argument("--json", action="store_true", help="Print the chapter report as JSON.")
 
     lexicon_cmd = subparsers.add_parser(
         "lexicon", help="Manage the pronunciation lexicon (word -> spoken spelling)."
@@ -650,6 +676,52 @@ def _dialogue(args: argparse.Namespace) -> int:
     return 0
 
 
+def _narrate(args: argparse.Namespace) -> int:
+    try:
+        with open(args.document, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as exc:
+        print(f"error: cannot read document {args.document!r}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        document = parse_narration_document(text)
+        result = render_narration(
+            document,
+            _library(args),
+            seed=args.seed,
+            chapter_gap_s=args.chapter_gap,
+            paragraph_gap_s=args.paragraph_gap,
+            default_voice=args.voice,
+            default_style=args.style,
+        )
+    except (ValueError, TypeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    write_wav(args.out, result.samples, TARGET_SAMPLE_RATE)
+    if args.index:
+        with open(args.index, "w", encoding="utf-8") as handle:
+            json.dump(result.to_dict(), handle, indent=2)
+    if args.srt:
+        with open(args.srt, "w", encoding="utf-8") as handle:
+            handle.write(to_srt(result))
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        print(result.describe())
+        for chapter in result.chapters:
+            print(
+                f"  {chapter.title!r} [{chapter.voice}, {chapter.style}] "
+                f"({chapter.duration_s:.1f}s, pitch {chapter.mean_f0:.0f} Hz, "
+                f"similarity {chapter.similarity:.3f})"
+            )
+    print(f"Narration audio written to {args.out}")
+    if args.index:
+        print(f"Chapter index written to {args.index}")
+    if args.srt:
+        print(f"SRT captions written to {args.srt}")
+    return 0
+
+
 def _lexicon_path(args: argparse.Namespace) -> str:
     return args.path or str(default_lexicon_path())
 
@@ -1098,6 +1170,8 @@ def main(argv=None) -> int:
         return _speak(args)
     if args.command == "dialogue":
         return _dialogue(args)
+    if args.command == "narrate":
+        return _narrate(args)
     if args.command == "lexicon":
         return _lexicon_cmd(args)
     if args.command == "styles":

@@ -5,8 +5,10 @@ import json
 import numpy as np
 import pytest
 
+from voice_studio.analyze import analyze_reference
 from voice_studio.audio import write_wav
 from voice_studio.cli import main
+from voice_studio.library import VoiceLibrary
 from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
 
 SR = 16000
@@ -621,3 +623,96 @@ def test_cli_speak_bad_effect_returns_error(tmp_path, capsys):
     out = tmp_path / "bad.wav"
     assert main(["speak", str(profile), "Hello.", "--out", str(out), "--effect", "flanger"]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+# --- narrate ---------------------------------------------------------------
+
+
+def _narration_library_dir(tmp_path):
+    lib_dir = tmp_path / "library"
+    lib = VoiceLibrary(lib_dir)
+    for spec, seed, name in [(SPEAKER_A, 1, "alice"), (SPEAKER_B, 1, "bob")]:
+        path = _sample_wav(tmp_path, spec, seed, f"{name}.wav")
+        lib.add(analyze_reference(path, name=name).profile)
+    return str(lib_dir)
+
+
+_NARRATION_DOC = """\
+# Mars Log
+@voice alice
+@style calm
+
+## Chapter One: Arrival
+The dome lights came on at dawn. Nobody had slept.
+
+## Chapter Two: The Storm
+@voice bob
+@style excited
+Dust rolled over the ridge like a red tide.
+"""
+
+
+def test_cli_narrate_writes_audio_index_and_srt(tmp_path, capsys):
+    lib = _narration_library_dir(tmp_path)
+    doc = tmp_path / "log.txt"
+    doc.write_text(_NARRATION_DOC, encoding="utf-8")
+    out = tmp_path / "narration.wav"
+    index = tmp_path / "index.json"
+    srt = tmp_path / "captions.srt"
+    assert (
+        main(
+            [
+                "--library",
+                lib,
+                "narrate",
+                str(doc),
+                "--out",
+                str(out),
+                "--index",
+                str(index),
+                "--srt",
+                str(srt),
+            ]
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out
+    assert "Narration audio written to" in printed
+    assert "Chapter index written to" in printed
+    assert "SRT captions written to" in printed
+    assert out.exists()
+    data = json.loads(index.read_text())
+    assert data["title"] == "Mars Log"
+    assert data["n_chapters"] == 2
+    assert data["chapters"][0]["voice"] == "alice"
+    assert data["chapters"][1]["voice"] == "bob"
+    entries = [block for block in srt.read_text().strip().split("\n\n") if block]
+    assert len(entries) == 3
+
+
+def test_cli_narrate_json_report(tmp_path, capsys):
+    lib = _narration_library_dir(tmp_path)
+    doc = tmp_path / "log.txt"
+    doc.write_text(_NARRATION_DOC, encoding="utf-8")
+    out = tmp_path / "narration.wav"
+    assert main(["--library", lib, "narrate", str(doc), "--out", str(out), "--json"]) == 0
+    printed = capsys.readouterr().out
+    data = json.loads(printed[printed.index("{") : printed.index("Narration audio")])
+    assert data["n_chapters"] == 2
+    assert data["mean_similarity"] > 0.8
+
+
+def test_cli_narrate_unknown_voice_returns_error(tmp_path, capsys):
+    lib = _narration_library_dir(tmp_path)
+    doc = tmp_path / "log.txt"
+    doc.write_text("@voice carol\n## One\nHello there.\n", encoding="utf-8")
+    out = tmp_path / "narration.wav"
+    assert main(["--library", lib, "narrate", str(doc), "--out", str(out)]) == 2
+    assert "not in the library" in capsys.readouterr().err
+
+
+def test_cli_narrate_missing_file_returns_error(tmp_path, capsys):
+    lib = _narration_library_dir(tmp_path)
+    out = tmp_path / "narration.wav"
+    assert main(["--library", lib, "narrate", str(tmp_path / "nope.txt"), "--out", str(out)]) == 2
+    assert "cannot read document" in capsys.readouterr().err

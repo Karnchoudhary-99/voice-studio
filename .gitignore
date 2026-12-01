@@ -7,5 +7,7 @@ dist/
 *.wav
 *.mp3
 *.flac
+examples/samples/*.json
+examples/samples/*.srt
 *.log
 examples/batch-out/

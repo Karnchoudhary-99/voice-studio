@@ -568,6 +568,29 @@ results as machine-readable JSON. Run the batch demo:
 python examples/batch_demo.py
 ```
 
+#### Parallel batches
+
+Tasks are independent (each writes its own output file), so a long job
+file can run them concurrently. Set `"workers"` in the job file
+(1–16, default 1), or pass `--workers N` on the command line, which
+overrides the job file:
+
+```bash
+voice-studio batch jobs.json --workers 4
+```
+
+Results are reported in task order and are identical to a sequential
+run — only the wall time changes. With `--stop-on-error`, a failed
+task stops new tasks from starting (they are recorded as `skipped`);
+tasks already running finish normally. Measured on a 6-task speak job:
+1.93 s sequential vs 1.48 s on 4 workers (1.31x); the gain is modest
+because TTS rendering is largely GIL-bound, and grows with longer or
+I/O-heavy batches (see `docs/parallel-batch-baseline.md`). Run the demo:
+
+```bash
+python examples/parallel_batch_demo.py
+```
+
 ## Quality evaluation
 
 Every clone and spoken utterance is scored against its voice model

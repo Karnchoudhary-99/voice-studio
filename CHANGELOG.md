@@ -36,6 +36,35 @@ by feature rather than by day.
   `POST /v1/analyze`) — verdict, measurements, issues, tips.
 - Docker image + compose file for the API server; packaging
   metadata (PyPI-ready: readme, license, classifiers, URLs).
+- Speaking styles: happy / excited / sad / angry / calm presets
+  (pitch, tempo, energy, pauses) for `speak`, the API, batch jobs
+  and the Web UI — delivery only, the voice never changes.
+- Prosody transfer: borrow a recording's pitch + energy contour
+  for a spoken line (`speak --prosody`, `POST /v1/speak`).
+- SSML-lite markup: `<break>`, `<emphasis>`, `<prosody>`,
+  `<say-as>`, `<s>` / `<p>` steering delivery inside the text.
+- Pronunciation lexicon: word/phrase -> spoken spelling
+  (`voice-studio lexicon`, `POST /v1/speak` `"lexicon"`, batch).
+- Audio effects: echo, Schroeder reverb, fades and RMS loudness
+  normalisation for rendered speech, as a post-processing chain.
+- Multi-speaker dialogue: `[voice]`-tagged scripts in library
+  voices, gap or 150 ms crossfade joins, per-turn report
+  (`voice-studio dialogue`, `POST /v1/dialogue`, batch, Web UI
+  section 6).
+- Long-form narration: multi-chapter documents (`#` title,
+  `##` chapters, `@voice` / `@style`) with chapter index, word
+  timings and SRT captions (`voice-studio narrate`,
+  `POST /v1/narrate`, batch, Web UI section 7).
+- Web UI: single self-contained page at `GET /` — analyse,
+  library, speak (styles, SSML, lexicon, effects), clone, verify,
+  dialogue, narration; no build step, no CDN, no external
+  dependencies.
+- Architecture guide (`docs/architecture.md`): module map, data
+  flows and design decisions for reviewers.
+- Packaging: the source distribution now ships the changelog,
+  the `docs/` guides and baselines and the `examples/` demos
+  (via `MANIFEST.in`), and CI builds and inspects the sdist
+  alongside the wheel.
 
 ### Measured
 
@@ -48,6 +77,29 @@ by feature rather than by day.
   impostor 0.620–0.704).
 - Clean 3 s reference scores `excellent` on the quality check;
   heavy noise (RMS 0.12) drops it to `usable` at SNR 4 dB.
+- Speaking styles stay in the cloned voice: similarity 0.908–0.943
+  across all six styles, while duration spans 4.79–8.80 s and
+  pitch 169–226 Hz (speaker B, target 190 Hz).
+- Prosody transfer reshapes the melody without moving the voice:
+  a rising source reads 151 Hz first half / 237 Hz second half
+  (neutral 180 / 202 Hz), mean pitch 190 → 191 Hz, similarity
+  0.943 → 0.900.
+- SSML-lite steers delivery without losing the voice: similarity
+  never below 0.86 across all nine markup cases; `<break
+  time="1s"/>` adds 0.94 s; `+4st` reads at 224 Hz as designed.
+- Lexicon rewrites before the planner: `SQL -> sequel`,
+  `Muse -> myooz`, `GIF -> jif`, `New York -> new yawk`;
+  similarity 0.931 vs 0.921 plain.
+- Effects cost no likeness on the synthetic voice: similarity
+  0.92–0.96 across plain / echo / reverb / fade+loudness /
+  full chain; echo is the only effect that changes duration
+  (+0.75 s tail).
+- Dialogue: 3 turns, 21 words, 11.2 s with 0.4 s gaps
+  (10.1 s with crossfades), mean similarity 0.921; no turn
+  below 0.90.
+- Narration: 2 chapters, 57 words, 27.8 s, mean similarity
+  0.931; API and batch renders agree exactly (7.8 s, 0.942 on
+  the 16-word API document, 2 SRT entries).
 
 ### Honest limitations
 

@@ -71,6 +71,26 @@ from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_file
 
 JOB_FORMAT_VERSION = 1
 
+#: Upper bound for parallel batch workers — keeps a batch from spawning
+#: an unbounded thread pool on a shared machine.
+MAX_WORKERS = 16
+
+
+def validate_workers(value: object) -> int:
+    """Validate a ``workers`` setting (job file or CLI).
+
+    Returns the worker count (``1`` means sequential, the historic
+    behaviour). Raises ``ValueError`` for anything that is not an
+    integer in ``1..MAX_WORKERS`` — note ``bool`` is rejected explicitly,
+    since ``True`` is an ``int`` in Python.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"'workers' must be an integer, got {value!r}")
+    if value < 1 or value > MAX_WORKERS:
+        raise ValueError(f"'workers' must be between 1 and {MAX_WORKERS}, got {value}")
+    return value
+
+
 TASK_TYPES = ("speak", "clone", "analyze", "evaluate", "verify", "dialogue", "narrate")
 
 # Required fields per task type, beyond "type" itself.
@@ -105,6 +125,7 @@ class BatchJob:
     defaults: dict = field(default_factory=dict)
     out_dir: str | None = None
     source_path: str = ""
+    workers: int = 1
 
     @property
     def base_dir(self) -> str:
@@ -212,8 +233,11 @@ def load_job_file(path: str) -> BatchJob:
     out_dir = data.get("out_dir")
     if out_dir is not None and not isinstance(out_dir, str):
         raise ValueError(f"{path}: 'out_dir' must be a string")
+    workers = validate_workers(data["workers"]) if "workers" in data else 1
     tasks = [_validate_task(raw, index) for index, raw in enumerate(raw_jobs)]
-    job = BatchJob(tasks=tasks, defaults=defaults, out_dir=out_dir, source_path=path)
+    job = BatchJob(
+        tasks=tasks, defaults=defaults, out_dir=out_dir, source_path=path, workers=workers
+    )
     if job.out_dir and not os.path.isabs(job.out_dir):
         # A relative out_dir lives next to the job file, not the CWD.
         job.out_dir = os.path.join(job.base_dir, job.out_dir)

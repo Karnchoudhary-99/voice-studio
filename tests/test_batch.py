@@ -527,3 +527,119 @@ def test_dialogue_task_needs_exactly_one_script_source(tmp_path):
 def test_dialogue_task_needs_out(tmp_path):
     with pytest.raises(ValueError, match="missing required"):
         load_job_file(_write_jobs(tmp_path, [{"type": "dialogue", "script": "[Alice] Hi."}]))
+
+
+# --- Narration -------------------------------------------------------------
+
+NARRATION_DOCUMENT = """\
+# Mars Log
+@voice Alice
+@style calm
+
+## Chapter One: Arrival
+The dome lights came on at dawn.
+
+## Chapter Two: The Storm
+@voice Bob
+@style excited
+Dust rolled over the ridge like a red tide.
+"""
+
+
+def test_run_batch_narrate_inline(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [
+            {
+                "type": "narrate",
+                "document": NARRATION_DOCUMENT,
+                "out": "log.wav",
+                "srt_out": "log.srt",
+            }
+        ],
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert result.n_ok == 1
+    out = tmp_path / "out" / "log.wav"
+    assert out.exists()
+    samples, rate = load_wav(str(out))
+    assert rate == SR and len(samples) > SR
+    assert result.results[0].measurements["chapters"] == 2
+    assert result.results[0].measurements["mean_similarity"] > 0.8
+    assert result.results[0].measurements["srt"] is True
+    srt = (tmp_path / "out" / "log.srt").read_text(encoding="utf-8")
+    assert "00:00:00,000 -->" in srt
+    assert "the dome lights came on" in srt
+
+
+def test_run_batch_narrate_document_file(tmp_path, library):
+    document = tmp_path / "log.txt"
+    document.write_text(NARRATION_DOCUMENT, encoding="utf-8")
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "narrate", "document_file": "log.txt", "out": "log.wav"}],
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    assert (tmp_path / "out" / "log.wav").exists()
+
+
+def test_run_batch_narrate_default_voice_from_defaults(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [
+            {
+                "type": "narrate",
+                "document": "## No Directive\nThe dome lights came on.",
+                "out": "log.wav",
+            }
+        ],
+        out_dir="out",
+        defaults={"voice": "Alice"},
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+
+
+def test_run_batch_narrate_unknown_voice_fails_task(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [
+            {
+                "type": "narrate",
+                "document": "## Only\n@voice Carol\nHello there.",
+                "out": "log.wav",
+            }
+        ],
+    )
+    result = run_batch(load_job_file(path), library)
+    assert not result.passed
+    assert result.n_failed == 1
+    assert "Carol" in result.results[0].error
+
+
+def test_narrate_task_needs_exactly_one_document_source(tmp_path):
+    with pytest.raises(ValueError, match="exactly one of"):
+        load_job_file(_write_jobs(tmp_path, [{"type": "narrate", "out": "log.wav"}]))
+    with pytest.raises(ValueError, match="exactly one of"):
+        load_job_file(
+            _write_jobs(
+                tmp_path,
+                [
+                    {
+                        "type": "narrate",
+                        "document": "x",
+                        "document_file": "y",
+                        "out": "log.wav",
+                    }
+                ],
+            )
+        )
+
+
+def test_narrate_task_needs_out(tmp_path):
+    with pytest.raises(ValueError, match="missing required"):
+        load_job_file(_write_jobs(tmp_path, [{"type": "narrate", "document": NARRATION_DOCUMENT}]))

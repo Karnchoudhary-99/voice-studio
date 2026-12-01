@@ -127,6 +127,27 @@ def main() -> int:
             f"{dialogue['mean_similarity']:.3f}"
         )
 
+        narration = _call(
+            api,
+            "POST",
+            "/v1/narrate",
+            {
+                "document": (
+                    "# Mars Log\n@voice alice\n@style calm\n\n"
+                    "## Chapter One: Arrival\nThe dome lights came on at dawn.\n\n"
+                    "## Chapter Two: The Storm\n@voice bob\n@style excited\n"
+                    "Dust rolled over the ridge like a red tide."
+                ),
+                "srt": True,
+            },
+        )
+        print(
+            f"POST /v1/narrate: {narration['n_chapters']} chapters, "
+            f"{narration['n_words']} words, {narration['duration_s']:.1f} s, "
+            f"mean similarity {narration['mean_similarity']:.3f}, "
+            f"{narration['srt'].count(' --> ')} SRT entries"
+        )
+
         _call(api, "DELETE", "/v1/voices/alice")
         print("DELETE /v1/voices/alice: removed")
         _call(api, "DELETE", "/v1/voices/bob")

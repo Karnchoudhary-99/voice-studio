@@ -439,6 +439,17 @@ speech. Measured on the demo document (full table in
 calm 102 Hz against her 112 Hz target, Bob excited 192 Hz against
 his 190 Hz target, mean similarity 0.931.
 
+The same render is available as `POST /v1/narrate` (document plus
+optional `seed`, `chapter_gap_s` / `paragraph_gap_s`,
+`default_voice` and an `srt` flag — returns the WAV, the chapter
+report and the SRT captions), as a batch `narrate` task (`document`
+inline or `document_file`, WAV to `out`, captions to `srt_out`), and
+in the Web UI's section 7, which posts the document and offers the
+WAV and SRT downloads. Measured on the API demo document: 2
+chapters, 16 words, 7.8 s, mean similarity 0.942, 2 SRT entries —
+identical through the API and the batch runner, because both call
+the same renderer.
+
 ## Voice library
 
 ```bash
@@ -517,7 +528,7 @@ python examples/library_batch_demo.py
 ### Batch jobs
 
 One job file runs a whole list of studio tasks in order — speak,
-clone, analyze, evaluate, verify, dialogue — and records each outcome. A failed task
+clone, analyze, evaluate, verify, dialogue, narrate — and records each outcome. A failed task
 is reported and the batch carries on (unless `--stop-on-error` is
 given), so one bad clip does not lose the rest of the run.
 
@@ -538,7 +549,8 @@ A job file (see `examples/batch-jobs.json`):
     {"type": "clone", "wav": "samples/speaker-a-2.wav", "out": "cloned.wav"},
     {"type": "evaluate", "wav": "samples/speaker-a-1.wav", "out": "eval.md"},
     {"type": "verify", "wav": "samples/speaker-a-2.wav", "out": "verify.md"},
-    {"type": "dialogue", "script": "[Alice] Hello, Bob.\n[Bob] Hi, Alice.", "out": "chat.wav"}
+    {"type": "dialogue", "script": "[Alice] Hello, Bob.\n[Bob] Hi, Alice.", "out": "chat.wav"},
+    {"type": "narrate", "document": "# Mars Log\n\n## Chapter One: Arrival\nThe dome lights came on.", "out": "log.wav", "srt_out": "log.srt"}
   ]
 }
 ```
@@ -734,6 +746,7 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 | POST | `/v1/clone` | `{"voice": "alice"` or `"profile": {...}`, `"wav_base64": "..."}` → cloned WAV + measurements |
 | POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements; optional `"style"`, `"ssml"`, `"lexicon"` (word -> spelling), `"effects"` (echo/reverb/fade/loudness) and `"prosody"` (base64 WAV) |
 | POST | `/v1/dialogue` | `{"script": "[alice] Hello.\n[bob] Hi.", "gap_s": 0.4}` → joined dialogue WAV + per-turn report; optional `"crossfade_ms"` and `"seed"` |
+| POST | `/v1/narrate` | `{"document": "# Mars Log\n\n## Chapter One: Arrival\nThe dome lights came on.", "srt": true}` → joined narration WAV + per-chapter report + SRT captions; optional `"seed"`, `"chapter_gap_s"`, `"paragraph_gap_s"`, `"default_voice"` |
 | POST | `/v1/evaluate` | `{"voice": "alice", "wav_base64": "..."}` → the four evaluation axes |
 | POST | `/v1/verify` | `{"voice": "alice", "wav_base64": "...", "threshold": 0.85}` → similarity, threshold, accepted |
 
@@ -765,7 +778,10 @@ effects (echo, reverb, fade, loudness), clone a
 recording, or verify a clip — with audio playback and WAV download
 in the page. A dialogue section renders a `[voice]`-tagged script
 between library voices (gap or crossfade between turns) and plays
-the joined conversation back with a per-turn report.
+the joined conversation back with a per-turn report. A narration
+section renders a whole document (title, chapters, `@voice` /
+`@style` directives) and plays the joined audiobook back with the
+chapter report and a downloadable SRT file.
 
 The page is a single self-contained HTML file
 (`src/voice_studio/webui.py`): plain HTML/CSS/JS, no build step, no

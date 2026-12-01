@@ -566,3 +566,104 @@ def test_dialogue_bad_options_are_400(api, tmp_path):
         _call(api, "POST", "/v1/dialogue", {"script": script, "crossfade_ms": "fast"}).status == 400
     )
     assert _call(api, "POST", "/v1/dialogue", {"script": script, "seed": 1.5}).status == 400
+
+
+# --- Narration -------------------------------------------------------------
+
+
+NARRATION_DOCUMENT = """\
+# Mars Log
+@voice alice
+@style calm
+
+## Chapter One: Arrival
+The dome lights came on at dawn. Nobody had slept.
+
+## Chapter Two: The Storm
+@voice bob
+@style excited
+Dust rolled over the ridge like a red tide.
+"""
+
+
+def test_narrate_renders_two_voices(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    _add_library_voice(api, tmp_path, SPEAKER_B, 1, "bob")
+    response = _call(api, "POST", "/v1/narrate", {"document": NARRATION_DOCUMENT})
+    assert response.status == 200
+    payload = response.payload
+    assert payload["title"] == "Mars Log"
+    assert payload["n_chapters"] == 2
+    assert payload["n_words"] == 19
+    assert payload["chapters"][0]["voice"] == "alice"
+    assert payload["chapters"][0]["style"] == "calm"
+    assert payload["chapters"][1]["voice"] == "bob"
+    assert payload["chapters"][1]["style"] == "excited"
+    # Alice (~112 Hz) vs Bob (~190 Hz): each chapter used its own voice.
+    assert payload["chapters"][0]["mean_f0"] < 150
+    assert payload["chapters"][1]["mean_f0"] > 160
+    assert payload["mean_similarity"] > 0.8
+    assert payload["srt"] is None  # srt defaults to off
+    decoded = base64.b64decode(payload["wav_base64"])
+    assert len(decoded) > 1000
+
+
+def test_narrate_with_srt_returns_captions(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    response = _call(
+        api,
+        "POST",
+        "/v1/narrate",
+        {"document": "## Only\n@voice alice\nThe dome lights came on.", "srt": True},
+    )
+    assert response.status == 200
+    srt = response.payload["srt"]
+    assert srt is not None
+    assert "00:00:00,000 -->" in srt
+    assert "the dome lights came on" in srt
+
+
+def test_narrate_default_voice_covers_voiceless_chapters(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    response = _call(
+        api,
+        "POST",
+        "/v1/narrate",
+        {
+            "document": "## No Directive\nThe dome lights came on.",
+            "default_voice": "alice",
+        },
+    )
+    assert response.status == 200
+    assert response.payload["chapters"][0]["voice"] == "alice"
+
+
+def test_narrate_unknown_voice_is_400(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    response = _call(
+        api,
+        "POST",
+        "/v1/narrate",
+        {"document": "## Only\n@voice carol\nHello there."},
+    )
+    assert response.status == 400
+    assert "carol" in response.payload["error"]
+
+
+def test_narrate_empty_document_is_400(api):
+    assert _call(api, "POST", "/v1/narrate", {"document": "  "}).status == 400
+    assert _call(api, "POST", "/v1/narrate", {}).status == 400
+
+
+def test_narrate_bad_options_are_400(api, tmp_path):
+    _add_library_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    document = "## Only\n@voice alice\nHello."
+    assert (
+        _call(api, "POST", "/v1/narrate", {"document": document, "chapter_gap_s": -1}).status == 400
+    )
+    assert (
+        _call(api, "POST", "/v1/narrate", {"document": document, "paragraph_gap_s": "wide"}).status
+        == 400
+    )
+    assert _call(api, "POST", "/v1/narrate", {"document": document, "seed": 1.5}).status == 400
+    assert _call(api, "POST", "/v1/narrate", {"document": document, "srt": "yes"}).status == 400

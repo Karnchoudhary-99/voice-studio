@@ -35,6 +35,11 @@ Task types:
   or ``"script_file"`` relative to the job file) in the library's
   voices; writes a WAV. Optional ``"gap_s"`` / ``"crossfade_ms"`` /
   ``"seed"`` steer the join.
+- ``narrate`` — render a long-form narration document (``"document"``
+  inline, or ``"document_file"`` relative to the job file) in the
+  library's voices; writes a WAV, and SRT captions to ``"srt_out"``
+  when given. Optional ``"seed"`` / ``"chapter_gap_s"`` /
+  ``"paragraph_gap_s"`` / ``"default_voice"`` steer the render.
 
 Voices come from the library by name (``"voice"``) or from a profile
 file (``"profile"``); a file-level ``"defaults"`` object supplies a
@@ -60,12 +65,13 @@ from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_file
 from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary
+from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.tts import speak
 from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_file
 
 JOB_FORMAT_VERSION = 1
 
-TASK_TYPES = ("speak", "clone", "analyze", "evaluate", "verify", "dialogue")
+TASK_TYPES = ("speak", "clone", "analyze", "evaluate", "verify", "dialogue", "narrate")
 
 # Required fields per task type, beyond "type" itself.
 _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -75,6 +81,7 @@ _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "evaluate": ("wav",),
     "verify": ("wav",),
     "dialogue": ("out",),
+    "narrate": ("out",),
 }
 
 
@@ -160,6 +167,23 @@ def _validate_task(raw: object, index: int) -> BatchTask:
             raise ValueError(f"job {index} (dialogue): 'crossfade_ms' must be a number")
         if "seed" in raw and not isinstance(raw["seed"], int):
             raise ValueError(f"job {index} (dialogue): 'seed' must be an integer")
+    if kind == "narrate":
+        has_document = isinstance(raw.get("document"), str)
+        has_file = isinstance(raw.get("document_file"), str)
+        if has_document == has_file:
+            raise ValueError(
+                f"job {index} (narrate): give exactly one of 'document' or 'document_file'"
+            )
+        if "chapter_gap_s" in raw and not isinstance(raw["chapter_gap_s"], (int, float)):
+            raise ValueError(f"job {index} (narrate): 'chapter_gap_s' must be a number")
+        if "paragraph_gap_s" in raw and not isinstance(raw["paragraph_gap_s"], (int, float)):
+            raise ValueError(f"job {index} (narrate): 'paragraph_gap_s' must be a number")
+        if "seed" in raw and not isinstance(raw["seed"], int):
+            raise ValueError(f"job {index} (narrate): 'seed' must be an integer")
+        if "default_voice" in raw and not isinstance(raw["default_voice"], str):
+            raise ValueError(f"job {index} (narrate): 'default_voice' must be a string")
+        if "srt_out" in raw and not isinstance(raw["srt_out"], str):
+            raise ValueError(f"job {index} (narrate): 'srt_out' must be a string")
     return BatchTask(index=index, kind=kind, fields=dict(raw))
 
 
@@ -500,6 +524,46 @@ def _run_dialogue(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> Task
     )
 
 
+def _run_narrate(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    if task.get("document_file"):
+        document_path = job.input_path(task.get("document_file"))
+        with open(document_path, encoding="utf-8") as handle:
+            document = handle.read()
+    else:
+        document = task.get("document")
+    out_path = job.output_path(task.get("out"))
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    result = render_narration(
+        parse_narration_document(document),
+        library,
+        seed=int(task.get("seed", 0)),
+        chapter_gap_s=float(task.get("chapter_gap_s", 1.0)),
+        paragraph_gap_s=float(task.get("paragraph_gap_s", 0.6)),
+        default_voice=task.get("default_voice") or job.defaults.get("voice"),
+    )
+    write_wav(out_path, result.samples, TARGET_SAMPLE_RATE)
+    srt_path = None
+    if task.get("srt_out"):
+        srt_path = job.output_path(task.get("srt_out"))
+        os.makedirs(os.path.dirname(os.path.abspath(srt_path)), exist_ok=True)
+        with open(srt_path, "w", encoding="utf-8") as handle:
+            handle.write(to_srt(result))
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=result.describe() + (f" — captions in {srt_path}" if srt_path else ""),
+        out=out_path,
+        measurements={
+            "chapters": result.n_chapters,
+            "words": result.n_words,
+            "duration_s": round(result.duration_s, 2),
+            "mean_similarity": round(result.mean_similarity, 3),
+            "srt": srt_path is not None,
+        },
+    )
+
+
 _RUNNERS = {
     "speak": _run_speak,
     "clone": _run_clone,
@@ -507,6 +571,7 @@ _RUNNERS = {
     "evaluate": _run_evaluate,
     "verify": _run_verify,
     "dialogue": _run_dialogue,
+    "narrate": _run_narrate,
 }
 
 

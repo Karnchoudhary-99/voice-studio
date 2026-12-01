@@ -27,3 +27,26 @@ the second paragraph of chapter one starts 0.6 s after the first
 ends. Word timings come from the same segment plan the audio is
 rendered from, so the first caption ends exactly where the first
 sentence's last word ends.
+
+## API, batch and Web UI (2026-12-01)
+
+Narration is also available through the API, batch jobs and the
+browser page — the same render, no second implementation:
+
+- `POST /v1/narrate` takes the document plus optional `seed`,
+  `chapter_gap_s` / `paragraph_gap_s`, `default_voice` and an `srt`
+  flag, and returns the joined WAV, the per-chapter report and the
+  SRT captions when asked. Measured on the API demo document
+  (`examples/api_demo.py`): 2 chapters, 16 words, 7.8 s, Alice calm
+  3.6 s at similarity 0.93, Bob excited 3.2 s at 0.95, mean
+  similarity 0.942, 2 SRT entries.
+- A batch `narrate` task takes `document` inline or `document_file`,
+  writes the WAV to `out` and captions to `srt_out` when given, with
+  the same gap/seed/default-voice options. Measured on the same
+  document: identical 7.8 s render, mean similarity 0.942.
+- The Web UI's section 7 posts the document to `/v1/narrate` and
+  offers the WAV and an SRT download alongside the chapter report.
+
+The API and batch renders agree exactly (same document, same seed,
+same 7.8 s, same 0.942 mean similarity), because both call
+`render_narration` with the same arguments.

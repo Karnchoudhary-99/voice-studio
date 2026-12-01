@@ -7,9 +7,11 @@ import pytest
 from voice_studio.analyze import analyze_reference
 from voice_studio.audio import load_wav, write_wav
 from voice_studio.batch import (
+    MAX_WORKERS,
     format_report,
     load_job_file,
     run_batch,
+    validate_workers,
     write_report,
     write_result_json,
 )
@@ -643,3 +645,109 @@ def test_narrate_task_needs_exactly_one_document_source(tmp_path):
 def test_narrate_task_needs_out(tmp_path):
     with pytest.raises(ValueError, match="missing required"):
         load_job_file(_write_jobs(tmp_path, [{"type": "narrate", "document": NARRATION_DOCUMENT}]))
+
+
+# --- Parallel execution ----------------------------------------------------
+
+
+def test_validate_workers_bounds():
+    assert validate_workers(1) == 1
+    assert validate_workers(MAX_WORKERS) == MAX_WORKERS
+    for bad in (0, -1, MAX_WORKERS + 1):
+        with pytest.raises(ValueError):
+            validate_workers(bad)
+    for bad in (2.5, "4", None, True):
+        with pytest.raises(TypeError):
+            validate_workers(bad)
+
+
+def test_load_job_file_parses_workers(tmp_path):
+    path = _write_jobs(tmp_path, [{"type": "speak", "text": "Hi.", "out": "hi.wav"}], workers=4)
+    assert load_job_file(path).workers == 4
+
+
+def test_load_job_file_workers_defaults_to_one(tmp_path):
+    path = _write_jobs(tmp_path, [{"type": "speak", "text": "Hi.", "out": "hi.wav"}])
+    assert load_job_file(path).workers == 1
+
+
+def test_load_job_file_rejects_bad_workers(tmp_path):
+    for bad in (0, 17, "4", True):
+        path = _write_jobs(
+            tmp_path, [{"type": "speak", "text": "Hi.", "out": "hi.wav"}], workers=bad
+        )
+        with pytest.raises((ValueError, TypeError), match="workers"):
+            load_job_file(path)
+
+
+def _four_speak_jobs():
+    return [
+        {"type": "speak", "text": "One.", "out": "one.wav"},
+        {"type": "speak", "text": "Two words here.", "out": "two.wav"},
+        {"type": "speak", "text": "Three words in this one.", "out": "three.wav"},
+        {"type": "speak", "text": "Four words make this one longer still.", "out": "four.wav"},
+    ]
+
+
+def test_run_batch_parallel_matches_sequential(tmp_path, library):
+    path = _write_jobs(tmp_path, _four_speak_jobs(), defaults={"voice": "Alice"}, out_dir="out")
+    sequential = run_batch(load_job_file(path), library, workers=1)
+    parallel = run_batch(load_job_file(path), library, workers=4)
+    assert sequential.passed and parallel.passed
+    assert [r.status for r in parallel.results] == [r.status for r in sequential.results]
+    assert [r.index for r in parallel.results] == [0, 1, 2, 3]
+    for seq, par in zip(sequential.results, parallel.results):
+        assert par.measurements["similarity"] == pytest.approx(seq.measurements["similarity"])
+    for name in ("one.wav", "two.wav", "three.wav", "four.wav"):
+        assert (tmp_path / "out" / name).exists()
+
+
+def test_run_batch_parallel_failure_isolated(tmp_path, library):
+    jobs = _four_speak_jobs()
+    jobs[1] = {"type": "speak", "text": "No such voice.", "voice": "Nobody", "out": "bad.wav"}
+    path = _write_jobs(tmp_path, jobs, defaults={"voice": "Alice"}, out_dir="out")
+    result = run_batch(load_job_file(path), library, workers=4)
+    assert not result.passed
+    assert result.n_failed == 1
+    assert result.results[1].status == "failed"
+    assert [r.status for r in result.results] == ["ok", "failed", "ok", "ok"]
+    assert not (tmp_path / "out" / "bad.wav").exists()
+
+
+def test_run_batch_parallel_stop_on_error_skips_pending(tmp_path, library):
+    # Task 0 fails at voice lookup (milliseconds); the long speaks keep
+    # workers busy, so the queued tasks never start and are skipped.
+    long_text = " ".join(["slow and steady wins the race"] * 12) + "."
+    jobs = [
+        {"type": "speak", "text": "No such voice.", "voice": "Nobody", "out": "bad.wav"},
+        {"type": "speak", "text": long_text, "out": "slow1.wav"},
+        {"type": "speak", "text": long_text, "out": "slow2.wav"},
+        {"type": "speak", "text": long_text, "out": "slow3.wav"},
+    ]
+    path = _write_jobs(tmp_path, jobs, defaults={"voice": "Alice"}, out_dir="out")
+    result = run_batch(load_job_file(path), library, workers=2, stop_on_error=True)
+    assert [r.status for r in result.results] == ["failed", "ok", "skipped", "skipped"]
+
+
+def test_run_batch_parallel_progress_called_per_task(tmp_path, library):
+    path = _write_jobs(tmp_path, _four_speak_jobs(), defaults={"voice": "Alice"}, out_dir="out")
+    seen: list[int] = []
+    result = run_batch(
+        load_job_file(path), library, workers=4, progress=lambda r: seen.append(r.index)
+    )
+    assert result.passed
+    assert sorted(seen) == [0, 1, 2, 3]
+
+
+def test_cli_batch_workers_flag(tmp_path, library, capsys):
+    # The fixture library lives at tmp_path / "library".
+    path = _write_jobs(tmp_path, _four_speak_jobs(), defaults={"voice": "Alice"}, out_dir="out")
+    code = main(["--library", str(tmp_path / "library"), "batch", path, "--workers", "3"])
+    assert code == 0
+    assert "4/4 tasks ok" in capsys.readouterr().out
+
+
+def test_cli_batch_workers_flag_rejects_zero(tmp_path, capsys):
+    path = _write_jobs(tmp_path, _four_speak_jobs(), out_dir="out")
+    assert main(["batch", path, "--workers", "0"]) == 2
+    assert "workers" in capsys.readouterr().err

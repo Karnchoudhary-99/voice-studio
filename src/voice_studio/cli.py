@@ -15,6 +15,7 @@ from voice_studio.audio import TARGET_SAMPLE_RATE, AudioError, load_wav, resampl
 from voice_studio.batch import (
     load_job_file,
     run_batch,
+    validate_workers,
     write_report,
     write_result_json,
 )
@@ -370,6 +371,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--stop-on-error",
         action="store_true",
         help="Stop at the first failed task (later tasks are skipped).",
+    )
+    batch_cmd.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Run independent tasks concurrently on N threads (1..16; "
+        "overrides the job file's \"workers\" key, default 1).",
     )
     batch_cmd.add_argument("--report", help="Write a Markdown report of the run to this path.")
     batch_cmd.add_argument(
@@ -1028,7 +1036,14 @@ def _batch(args: argparse.Namespace) -> int:
         status = "ok" if result.ok else result.status
         print(f"[{result.index}] {result.kind}: {status} — {result.summary or result.error}")
 
-    result = run_batch(job, _library(args), stop_on_error=args.stop_on_error, progress=_progress)
+    try:
+        workers = validate_workers(args.workers) if args.workers is not None else None
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    result = run_batch(
+        job, _library(args), stop_on_error=args.stop_on_error, progress=_progress, workers=workers
+    )
     print(result.headline())
     if args.report:
         write_report(result, args.report)

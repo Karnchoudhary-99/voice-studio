@@ -47,6 +47,11 @@ voice for tasks that do not name one. Output paths are relative to
 ``out_dir`` when given, otherwise to the job file's directory; input
 paths are relative to the job file's directory. A failed task is
 recorded and the batch carries on unless ``stop_on_error`` is set.
+
+A top-level ``"workers"`` key (1..16, default 1) runs independent
+tasks concurrently on that many threads; results stay in task order,
+so a parallel run reports exactly like a sequential one, only faster.
+The ``voice-studio batch --workers N`` flag overrides the job file.
 """
 
 from __future__ import annotations
@@ -599,19 +604,31 @@ _RUNNERS = {
 }
 
 
-def run_batch(
+def _run_task(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    """Run one task, converting expected failures into a failed result."""
+    task_started = time.monotonic()
+    try:
+        result = _RUNNERS[task.kind](task, job, library)
+        result.duration_s = time.monotonic() - task_started
+    except (AudioError, ValueError, OSError) as exc:
+        result = TaskResult(
+            index=task.index,
+            kind=task.kind,
+            status="failed",
+            summary=f"{task.kind} failed: {exc}",
+            error=str(exc),
+            duration_s=time.monotonic() - task_started,
+        )
+    return result
+
+
+def _run_sequential(
     job: BatchJob,
     library: VoiceLibrary,
-    stop_on_error: bool = False,
+    stop_on_error: bool,
     progress=None,
 ) -> BatchResult:
-    """Run every task in ``job`` in order, recording each outcome.
-
-    A task that raises is recorded as ``failed`` (with the error) and
-    the batch carries on, unless ``stop_on_error`` is set — then the
-    remaining tasks are recorded as ``skipped``. ``progress`` is an
-    optional callable called with each finished :class:`TaskResult`.
-    """
+    """The historic behaviour: tasks in order, one at a time."""
     started = time.monotonic()
     results: list[TaskResult] = []
     stopped = False
@@ -619,25 +636,85 @@ def run_batch(
         if stopped:
             results.append(TaskResult(index=task.index, kind=task.kind, status="skipped"))
             continue
-        task_started = time.monotonic()
-        try:
-            result = _RUNNERS[task.kind](task, job, library)
-            result.duration_s = time.monotonic() - task_started
-        except (AudioError, ValueError, OSError) as exc:
-            result = TaskResult(
-                index=task.index,
-                kind=task.kind,
-                status="failed",
-                summary=f"{task.kind} failed: {exc}",
-                error=str(exc),
-                duration_s=time.monotonic() - task_started,
-            )
-            if stop_on_error:
-                stopped = True
+        result = _run_task(task, job, library)
+        if result.status == "failed" and stop_on_error:
+            stopped = True
         results.append(result)
         if progress is not None:
             progress(result)
     return BatchResult(results=results, duration_s=time.monotonic() - started)
+
+
+def _run_parallel(
+    job: BatchJob,
+    library: VoiceLibrary,
+    stop_on_error: bool,
+    progress,
+    workers: int,
+) -> BatchResult:
+    """Run independent tasks on a thread pool.
+
+    Tasks are independent by construction (each writes its own output
+    file), so they can run concurrently; results are returned in task
+    order either way. ``progress`` is called once per finished task,
+    in completion order, and may be called from a worker thread. With
+    ``stop_on_error``, a failed task cancels tasks that have not
+    started yet (they are recorded as ``skipped``); tasks already
+    running are left to finish and their results are kept.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    started = time.monotonic()
+    results: dict[int, TaskResult] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(_run_task, task, job, library): task for task in job.tasks
+        }
+        stopped = False
+        for future in as_completed(futures):
+            task = futures[future]
+            result = future.result()
+            results[task.index] = result
+            if progress is not None:
+                progress(result)
+            if result.status == "failed" and stop_on_error and not stopped:
+                stopped = True
+                for other in futures:
+                    if other is not future and not other.done():
+                        other.cancel()
+        # Futures cancelled above never ran: record them as skipped.
+        for future, task in futures.items():
+            if future.cancelled() and task.index not in results:
+                results[task.index] = TaskResult(
+                    index=task.index, kind=task.kind, status="skipped"
+                )
+    ordered = [results[task.index] for task in job.tasks]
+    return BatchResult(results=ordered, duration_s=time.monotonic() - started)
+
+
+def run_batch(
+    job: BatchJob,
+    library: VoiceLibrary,
+    stop_on_error: bool = False,
+    progress=None,
+    workers: int | None = None,
+) -> BatchResult:
+    """Run every task in ``job``, recording each outcome.
+
+    A task that raises is recorded as ``failed`` (with the error) and
+    the batch carries on, unless ``stop_on_error`` is set — then the
+    remaining tasks are recorded as ``skipped``. ``progress`` is an
+    optional callable called with each finished :class:`TaskResult`.
+
+    ``workers`` (default: the job file's ``workers`` setting, itself
+    defaulting to 1) runs independent tasks concurrently on that many
+    threads. Results are always returned in task order, so a parallel
+    run is indistinguishable from a sequential one except for speed.
+    """
+    workers = validate_workers(workers) if workers is not None else validate_workers(job.workers)
+    if workers == 1:
+        return _run_sequential(job, library, stop_on_error, progress)
+    return _run_parallel(job, library, stop_on_error, progress, workers)
 
 
 # --- Reports ---------------------------------------------------------------

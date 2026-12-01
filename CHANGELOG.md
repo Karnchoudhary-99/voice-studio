@@ -55,6 +55,12 @@ by feature rather than by day.
   `##` chapters, `@voice` / `@style`) with chapter index, word
   timings and SRT captions (`voice-studio narrate`,
   `POST /v1/narrate`, batch, Web UI section 7).
+- Evaluation history: `eval --record` appends each gold-set run
+  (JSONL, `~/.voice-studio/eval-history.jsonl`) and
+  `voice-studio eval-history` shows the trend with regression
+  warnings (similarity/overall drops, pitch growth, pass → fail
+  flips); the two-seed baseline shows the clone-b-as-a case is
+  seed-sensitive (0.860 at seed 0, 0.561 at seed 1).
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

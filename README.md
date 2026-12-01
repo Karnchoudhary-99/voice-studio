@@ -50,6 +50,17 @@ pip install -e .
 voice-studio --help
 ```
 
+For a hands-on tour without memorising flags, start the interactive
+mode — one command per line (`help`, `list`, `analyze`, `speak`,
+`clone`, `compare`, `quit`); spoken and cloned audio lands in
+`repl-out/`:
+
+```bash
+voice-studio repl
+voice-studio> speak Alice Hello from the red planet.
+Spoke 5 words in 'Alice' (2.6s, similarity 0.936) -> repl-out/speak-alice-5w.wav
+```
+
 Or run the API server in a container (the voice library lives in
 a volume, so cloned voices survive restarts):
 

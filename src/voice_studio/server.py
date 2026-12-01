@@ -13,6 +13,7 @@ Run it with ``voice-studio serve`` (default ``127.0.0.1:8000``).
 from __future__ import annotations
 
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from voice_studio.api import MAX_BODY_BYTES, Request, VoiceStudioApi
@@ -20,6 +21,21 @@ from voice_studio.library import VoiceLibrary, default_library_dir
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
+
+# Environment variable the CLI falls back to when no --token is given,
+# so the secret never has to appear in shell history or `ps` output.
+TOKEN_ENV_VAR = "VOICE_STUDIO_TOKEN"
+
+
+def resolve_token(flag: str | None = None) -> str | None:
+    """Pick the API token: explicit flag wins, then the environment.
+
+    Returns ``None`` (open API) when neither is set or both are blank.
+    """
+    for candidate in (flag, os.environ.get(TOKEN_ENV_VAR)):
+        if candidate and candidate.strip():
+            return candidate.strip()
+    return None
 
 
 class _ApiRequestHandler(BaseHTTPRequestHandler):
@@ -38,7 +54,14 @@ class _ApiRequestHandler(BaseHTTPRequestHandler):
             return
         body = self.rfile.read(length) if length else b""
         path = self.path.split("?", 1)[0]
-        request = Request(method=method, path=path, body=body)
+        # Only the Authorization header crosses into the pure handler,
+        # lower-cased to match Request.bearer_token()'s lookup; the
+        # rest of the wire headers stay the adapter's business.
+        headers = {}
+        auth = self.headers.get("Authorization")
+        if auth:
+            headers["authorization"] = auth
+        request = Request(method=method, path=path, body=body, headers=headers)
         response = self.server.api.handle(request)  # type: ignore[attr-defined]
         if response.raw_body is not None:
             self._send(response.status, response.raw_body, response.content_type)
@@ -74,13 +97,17 @@ def make_server(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
     library: VoiceLibrary | None = None,
+    token: str | None = None,
 ) -> ThreadingHTTPServer:
     """Build (and bind) the API server; call ``serve_forever()`` on it."""
     # NB: `or` would discard an empty library — VoiceLibrary defines
     # __len__, so an empty one is falsy (same trap as api.py fixed in
     # session 3; make_server kept the old form and silently served the
     # default library when handed an empty one).
-    api = VoiceStudioApi(library if library is not None else VoiceLibrary(default_library_dir()))
+    api = VoiceStudioApi(
+        library if library is not None else VoiceLibrary(default_library_dir()),
+        token=token,
+    )
     server = ThreadingHTTPServer((host, port), _ApiRequestHandler)
     server.api = api  # type: ignore[attr-defined]
     server.daemon_threads = True
@@ -91,11 +118,14 @@ def serve(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
     library: VoiceLibrary | None = None,
+    token: str | None = None,
 ) -> None:
     """Serve the studio API until interrupted (Ctrl-C)."""
-    server = make_server(host, port, library)
+    server = make_server(host, port, library, token=token)
     actual_port = server.server_address[1]
     print(f"Voice Cloning Studio API listening on http://{host}:{actual_port}")
+    if token:
+        print("API token authentication is ON for /v1/* routes.")
     print("Press Ctrl-C to stop.")
     try:
         server.serve_forever()

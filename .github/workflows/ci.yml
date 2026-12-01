@@ -53,3 +53,4 @@ jobs:
       - run: python examples/eval_history_demo.py
       - run: python examples/parallel_batch_demo.py
       - run: python examples/bundle_demo.py
+      - run: python examples/repl_demo.py

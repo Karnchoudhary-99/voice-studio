@@ -76,7 +76,12 @@ def test_repl_clone_and_compare(tmp_path, library):
     code, transcript = _run_session(
         library,
         tmp_path,
-        [f"clone Bob {base}", f"compare {base} {base}", f"compare {base} {tmp_path / 'bob.wav'}", "quit"],
+        [
+            f"clone Bob {base}",
+            f"compare {base} {base}",
+            f"compare {base} {tmp_path / 'bob.wav'}",
+            "quit",
+        ],
     )
     assert code == 0
     assert "Cloned" in transcript and "similarity" in transcript

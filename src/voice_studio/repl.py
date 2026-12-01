@@ -23,7 +23,7 @@ import shlex
 from pathlib import Path
 
 try:  # History + line editing in real terminals; the REPL works without it.
-    import readline  # noqa: F401
+    import readline
 except ImportError:  # pragma: no cover - readline is absent on some builds
     readline = None  # type: ignore[assignment]
 
@@ -34,9 +34,7 @@ from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.library import VoiceLibrary, describe_entry
 from voice_studio.tts import speak
 
-BANNER = (
-    "Voice Cloning Studio — interactive mode. Type 'help' for commands, 'quit' to leave."
-)
+BANNER = "Voice Cloning Studio — interactive mode. Type 'help' for commands, 'quit' to leave."
 
 HELP = """Commands:
   help                        show this list
@@ -141,7 +139,6 @@ class ReplSession:
 
     def cmd_quit(self, args: list[str]) -> None:
         self.done = True
-        return None
 
     # -- dispatch ----------------------------------------------------------
 

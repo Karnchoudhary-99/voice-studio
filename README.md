@@ -20,6 +20,7 @@ reference recording, then speak any text in that voice.
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
 - [x] Parallel batch execution (job-file `workers` / `--workers N`, task-ordered results)
 - [x] Portable voice bundles (`.voice` ZIP: profile + references, checksum-verified import)
+- [x] Interactive REPL (`voice-studio repl`: list/analyze/speak/clone/compare, scripted + EOF-safe)
 - [x] Speaker verification (accept/reject a clip against a profile, EER-calibrated threshold)
 - [x] Voice morphing (blend two profiles into a new voice)
 - [x] Speaker identification (rank a clip against every library voice)

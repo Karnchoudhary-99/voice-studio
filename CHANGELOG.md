@@ -73,6 +73,10 @@ by feature rather than by day.
   checksum over the profile); `voice-studio bundle import FILE`
   validates and adds it. Round trip is lossless (embedding
   similarity 1.000); a tampered profile is refused by checksum.
+- Interactive REPL: `voice-studio repl` — one command per line
+  (`help`, `list`, `analyze`, `speak`, `clone`, `compare`, `quit`);
+  spoken and cloned audio lands in `repl-out/`, and bad input comes
+  back as an `error:` line instead of killing the session.
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

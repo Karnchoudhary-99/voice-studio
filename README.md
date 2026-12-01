@@ -20,6 +20,7 @@ reference recording, then speak any text in that voice.
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
 - [x] Parallel batch execution (job-file `workers` / `--workers N`, task-ordered results)
 - [x] Portable voice bundles (`.voice` ZIP: profile + references, checksum-verified import)
+- [x] Interactive REPL (`voice-studio repl`: list/analyze/speak/clone/compare, scripted + EOF-safe)
 - [x] Speaker verification (accept/reject a clip against a profile, EER-calibrated threshold)
 - [x] Voice morphing (blend two profiles into a new voice)
 - [x] Speaker identification (rank a clip against every library voice)
@@ -48,6 +49,17 @@ reference recording, then speak any text in that voice.
 ```bash
 pip install -e .
 voice-studio --help
+```
+
+For a hands-on tour without memorising flags, start the interactive
+mode — one command per line (`help`, `list`, `analyze`, `speak`,
+`clone`, `compare`, `quit`); spoken and cloned audio lands in
+`repl-out/`:
+
+```bash
+voice-studio repl
+voice-studio> speak Alice Hello from the red planet.
+Spoke 5 words in 'Alice' (2.6s, similarity 0.936) -> repl-out/speak-alice-5w.wav
 ```
 
 Or run the API server in a container (the voice library lives in

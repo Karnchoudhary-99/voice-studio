@@ -67,6 +67,12 @@ by feature rather than by day.
   (identical output to a sequential run). Measured 1.31x on a
   6-task speak job (1.93 s → 1.48 s); TTS is largely GIL-bound,
   so the gain is modest on short jobs.
+- Portable voice bundles: `voice-studio bundle export NAME --out
+  FILE [--reference WAV ...]` writes one voice as a `.voice` ZIP
+  (profile + tags + notes + optional reference WAVs, SHA-256
+  checksum over the profile); `voice-studio bundle import FILE`
+  validates and adds it. Round trip is lossless (embedding
+  similarity 1.000); a tampered profile is refused by checksum.
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

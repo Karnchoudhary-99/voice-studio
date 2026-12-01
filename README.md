@@ -19,6 +19,7 @@ reference recording, then speak any text in that voice.
 - [x] HTTP API (JSON endpoints + `voice-studio serve`)
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
 - [x] Parallel batch execution (job-file `workers` / `--workers N`, task-ordered results)
+- [x] Portable voice bundles (`.voice` ZIP: profile + references, checksum-verified import)
 - [x] Speaker verification (accept/reject a clip against a profile, EER-calibrated threshold)
 - [x] Voice morphing (blend two profiles into a new voice)
 - [x] Speaker identification (rank a clip against every library voice)
@@ -473,6 +474,31 @@ voice-studio library export Alice --out alice-voice.json
 voice-studio library import alice-voice.json
 voice-studio library export-pack --out voices-pack.json
 voice-studio library import-pack voices-pack.json
+```
+
+#### Voice bundles
+
+For sharing a single voice, a `.voice` bundle is the portable unit:
+one ZIP holding the voice's profile, its tags and notes, and (optionally)
+its reference WAVs — with a SHA-256 checksum over the profile, so a
+bundle edited after export is refused on import instead of silently
+loading a different voice.
+
+```bash
+# Export Alice, including her reference recording.
+voice-studio bundle export Alice --out alice.voice --reference samples/speaker-a-1.wav
+
+# Import it into another machine's library.
+voice-studio bundle import alice.voice
+voice-studio bundle import alice.voice --overwrite
+```
+
+A bundle round-trips losslessly: the profile is stored verbatim, so the
+imported voice has an embedding similarity of 1.000 with the original
+and speaks identically (see `docs/bundle-baseline.md`). Run the demo:
+
+```bash
+python examples/bundle_demo.py
 ```
 
 A library is a directory with one JSON file per voice: the speaker

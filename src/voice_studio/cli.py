@@ -19,6 +19,7 @@ from voice_studio.batch import (
     write_report,
     write_result_json,
 )
+from voice_studio.bundle import BundleError, export_bundle, import_bundle
 from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.dialogue import parse_dialogue_script, render_dialogue
 from voice_studio.effects import parse_effects
@@ -493,6 +494,31 @@ def build_parser() -> argparse.ArgumentParser:
     lib_unpack.add_argument("path", help="Pack JSON to import.")
     lib_unpack.add_argument(
         "--overwrite", action="store_true", help="Replace voices with the same names."
+    )
+
+    bundle = subparsers.add_parser(
+        "bundle", help="Share one voice as a single portable .voice file."
+    )
+    bundle_sub = bundle.add_subparsers(dest="bundle_command")
+
+    bundle_export = bundle_sub.add_parser(
+        "export", help="Export a library voice to a .voice bundle."
+    )
+    bundle_export.add_argument("name", help="Name of the voice in the library.")
+    bundle_export.add_argument(
+        "--out", required=True, help="Bundle file to write (gets a .voice suffix)."
+    )
+    bundle_export.add_argument(
+        "--reference",
+        action="append",
+        default=[],
+        help="Reference WAV to include in the bundle (repeatable).",
+    )
+
+    bundle_import = bundle_sub.add_parser("import", help="Import a voice from a .voice bundle.")
+    bundle_import.add_argument("file", help="Bundle file to import.")
+    bundle_import.add_argument(
+        "--overwrite", action="store_true", help="Replace a voice with the same name."
     )
     return parser
 
@@ -1229,6 +1255,39 @@ def _library_cmd(args: argparse.Namespace) -> int:
     return 2
 
 
+def _bundle_cmd(args: argparse.Namespace) -> int:
+    library = _library(args)
+    command = args.bundle_command
+    if command == "export":
+        try:
+            entry = library.get(args.name)
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        try:
+            path = export_bundle(entry, args.out, references=args.reference)
+        except BundleError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        refs = len(args.reference)
+        print(
+            f"Exported voice {entry.name!r} to {path}"
+            + (f" ({refs} reference WAV(s) included)" if refs else "")
+            + "."
+        )
+        return 0
+    if command == "import":
+        try:
+            entry = import_bundle(args.file, library, overwrite=args.overwrite)
+        except BundleError as exc:
+            print(f"error: cannot import bundle {args.file!r}: {exc}", file=sys.stderr)
+            return 2
+        print(f"Imported voice {entry.name!r} into the library ({library.path}).")
+        return 0
+    print("error: give a bundle subcommand: export or import", file=sys.stderr)
+    return 2
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "analyze":
@@ -1269,6 +1328,8 @@ def main(argv=None) -> int:
         return _batch(args)
     if args.command == "library":
         return _library_cmd(args)
+    if args.command == "bundle":
+        return _bundle_cmd(args)
     if args.list_voices:
         library = _library(args)
         voices = library.list_voices()

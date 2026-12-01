@@ -658,36 +658,41 @@ def _run_parallel(
     file), so they can run concurrently; results are returned in task
     order either way. ``progress`` is called once per finished task,
     in completion order, and may be called from a worker thread. With
-    ``stop_on_error``, a failed task cancels tasks that have not
-    started yet (they are recorded as ``skipped``); tasks already
-    running are left to finish and their results are kept.
+    ``stop_on_error``, a failed task stops new tasks from starting
+    (they are recorded as ``skipped``); tasks already running are
+    left to finish and their results are kept.
     """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
     started = time.monotonic()
     results: dict[int, TaskResult] = {}
+    pending = list(job.tasks)
+    stopped = False
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {
-            pool.submit(_run_task, task, job, library): task for task in job.tasks
-        }
-        stopped = False
-        for future in as_completed(futures):
-            task = futures[future]
-            result = future.result()
-            results[task.index] = result
-            if progress is not None:
-                progress(result)
-            if result.status == "failed" and stop_on_error and not stopped:
-                stopped = True
-                for other in futures:
-                    if other is not future and not other.done():
-                        other.cancel()
-        # Futures cancelled above never ran: record them as skipped.
-        for future, task in futures.items():
-            if future.cancelled() and task.index not in results:
-                results[task.index] = TaskResult(
-                    index=task.index, kind=task.kind, status="skipped"
-                )
+        in_flight: dict = {}
+
+        def submit_next() -> None:
+            if pending and not stopped:
+                task = pending.pop(0)
+                in_flight[pool.submit(_run_task, task, job, library)] = task
+
+        for _ in range(min(workers, len(pending))):
+            submit_next()
+        while in_flight:
+            done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+            for future in done:
+                task = in_flight.pop(future)
+                result = future.result()
+                results[task.index] = result
+                if progress is not None:
+                    progress(result)
+                if result.status == "failed" and stop_on_error:
+                    stopped = True
+                submit_next()
+        for task in pending:
+            results[task.index] = TaskResult(
+                index=task.index, kind=task.kind, status="skipped"
+            )
     ordered = [results[task.index] for task in job.tasks]
     return BatchResult(results=ordered, duration_s=time.monotonic() - started)
 

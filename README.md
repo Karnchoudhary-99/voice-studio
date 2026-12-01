@@ -13,6 +13,7 @@ reference recording, then speak any text in that voice.
 - [x] Text-to-speech synthesis (speak arbitrary text in the cloned voice)
 - [x] Voice library (save, list, and manage cloned voices)
 - [x] Quality evaluation (similarity scoring vs the reference)
+- [x] Evaluation history (record gold-set runs over time, spot regressions)
 - [x] CLI + demo
 - [x] Multi-reference profiles (average several clips, denoise + level conditioning)
 - [x] HTTP API (JSON endpoints + `voice-studio serve`)
@@ -628,6 +629,29 @@ Run the eval demo:
 ```bash
 python examples/eval_demo.py
 ```
+
+### Evaluation history
+
+The gate answers "is the quality good right now?" — the history
+answers "is it getting better or worse?" Every `eval --record`
+appends one JSON line (timestamp, label, headline metrics,
+per-case scores) to `~/.voice-studio/eval-history.jsonl`, and
+`eval-history` prints the trend plus any regressions against the
+previous run: a mean similarity or overall drop past 0.02, a mean
+pitch error up by half a semitone, a case losing 0.05 similarity,
+or a case flipping pass → fail.
+
+```bash
+voice-studio eval --record --label v0.1.0
+voice-studio eval-history
+```
+
+Two runs of the same pipeline at seeds 0 and 1
+(`docs/eval-history-baseline.md`): seed 0 passes 4/4 at 0.880
+overall, seed 1 passes 3/4 at 0.842 — the flagged regression is
+the known seed-sensitive clone-b-as-a case (0.860 at seed 0,
+0.561 at seed 1), not a code change. The history is a plain text
+log: read it, grep it, delete it — no database, no lock-in.
 
 ## Speaker verification
 

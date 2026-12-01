@@ -50,3 +50,4 @@ jobs:
       - run: python examples/effects_demo.py
       - run: python examples/dialogue_demo.py
       - run: python examples/narration_demo.py
+      - run: python examples/eval_history_demo.py

@@ -30,6 +30,15 @@ from voice_studio.eval import (
     evaluate_gold_set,
     format_report,
 )
+from voice_studio.eval_history import (
+    append_run,
+    default_history_path,
+    find_regressions,
+    format_history,
+    load_runs,
+    run_from_report,
+    summarize_trend,
+)
 from voice_studio.lexicon import (
     Lexicon,
     default_lexicon_path,
@@ -266,6 +275,23 @@ def build_parser() -> argparse.ArgumentParser:
         "eval", help="Run the gold-set quality evaluation (exit 1 if any case fails)."
     )
     eval_cmd.add_argument("--report", help="Write a Markdown report to this path.")
+    eval_cmd.add_argument(
+        "--record",
+        action="store_true",
+        help="Append this run to the evaluation history (default: ~/.voice-studio/eval-history.jsonl).",
+    )
+    eval_cmd.add_argument("--history", help="History file to record into (default: see --record).")
+    eval_cmd.add_argument("--label", default="", help="Label for the recorded run.")
+
+    history_cmd = subparsers.add_parser(
+        "eval-history", help="Show the recorded evaluation history and trend."
+    )
+    history_cmd.add_argument(
+        "--history", help="History file to read (default: ~/.voice-studio/eval-history.jsonl)."
+    )
+    history_cmd.add_argument(
+        "--json", action="store_true", help="Print the recorded runs as JSON instead of a table."
+    )
 
     verify = subparsers.add_parser(
         "verify", help="Check a clip against a speaker profile (accept/reject)."
@@ -954,7 +980,39 @@ def _eval(args: argparse.Namespace) -> int:
         with open(args.report, "w", encoding="utf-8") as handle:
             handle.write(format_report(report))
         print(f"Report written to {args.report}")
+    if args.record:
+        history_path = args.history or default_history_path()
+        previous = load_runs(history_path)
+        run = run_from_report(report, label=args.label)
+        append_run(history_path, run)
+        print(f"Run recorded to {history_path}")
+        if previous:
+            warnings = find_regressions(run, previous[-1])
+            if warnings:
+                print("Regressions vs the previous run:")
+                for warning in warnings:
+                    print(f"  - {warning}")
+            else:
+                print("No regressions vs the previous run.")
     return 0 if report.pass_rate == 1.0 else 1
+
+
+def _eval_history(args: argparse.Namespace) -> int:
+    history_path = args.history or default_history_path()
+    try:
+        runs = load_runs(history_path)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not runs:
+        print(f"No recorded runs yet ({history_path}). Run `voice-studio eval --record` first.")
+        return 0
+    if args.json:
+        print(json.dumps([run.to_dict() for run in runs], indent=2))
+        return 0
+    print(format_history(runs))
+    print(summarize_trend(runs).headline())
+    return 0
 
 
 def _batch(args: argparse.Namespace) -> int:
@@ -1182,6 +1240,8 @@ def main(argv=None) -> int:
         return _evaluate(args)
     if args.command == "eval":
         return _eval(args)
+    if args.command == "eval-history":
+        return _eval_history(args)
     if args.command == "verify":
         return _verify(args)
     if args.command == "morph":

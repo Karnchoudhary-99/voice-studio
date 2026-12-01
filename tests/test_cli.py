@@ -8,6 +8,7 @@ import pytest
 from voice_studio.analyze import analyze_reference
 from voice_studio.audio import write_wav
 from voice_studio.cli import main
+from voice_studio.eval_history import EvalRun, append_run, load_runs
 from voice_studio.library import VoiceLibrary
 from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
 
@@ -202,6 +203,64 @@ def test_cli_eval_report_writes_markdown(tmp_path, capsys):
     assert "evaluation report" in text
     assert "clone-b-as-a" in text
     assert "Thresholds:" in text
+
+
+def test_cli_eval_record_appends_run_to_history(tmp_path, capsys):
+    history_path = tmp_path / "history.jsonl"
+    assert main(["eval", "--record", "--history", str(history_path), "--label", "cli"]) == 0
+    out = capsys.readouterr().out
+    assert "Run recorded to" in out
+    runs = load_runs(history_path)
+    assert len(runs) == 1
+    assert runs[0].label == "cli"
+    assert runs[0].n_passed == 4
+
+
+def test_cli_eval_record_warns_on_regression(tmp_path, capsys):
+    history_path = tmp_path / "history.jsonl"
+    # A strong older run first, so the real seed-0 run still counts as
+    # an improvement-free comparison only if it drops: the older run
+    # is recorded with perfect scores, so the new run must regress.
+    old = EvalRun(
+        recorded_at="2026-11-30T00:00:00+00:00",
+        label="perfect",
+        seed=0,
+        n_cases=4,
+        n_passed=4,
+        mean_similarity=0.99,
+        mean_pitch_error_semitones=0.1,
+        mean_overall_score=0.99,
+        cases={},
+    )
+    append_run(history_path, old)
+    assert main(["eval", "--record", "--history", str(history_path)]) == 0
+    out = capsys.readouterr().out
+    assert "Regressions vs the previous run:" in out
+    assert "similarity fell" in out
+
+
+def test_cli_eval_history_shows_trend_and_json(tmp_path, capsys):
+    history_path = tmp_path / "history.jsonl"
+    assert main(["eval-history", "--history", str(history_path)]) == 0
+    assert "No recorded runs yet" in capsys.readouterr().out
+    assert main(["eval", "--record", "--history", str(history_path), "--label", "a"]) == 0
+    capsys.readouterr()
+    assert main(["eval-history", "--history", str(history_path)]) == 0
+    out = capsys.readouterr().out
+    assert "1 recorded runs" in out
+    assert "| a | 4/4 |" in out
+    assert "No regressions in the latest run." in out
+    assert main(["eval-history", "--history", str(history_path), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert len(data) == 1
+    assert data[0]["label"] == "a"
+
+
+def test_cli_eval_history_rejects_corrupt_file(tmp_path, capsys):
+    history_path = tmp_path / "history.jsonl"
+    history_path.write_text('{"not": "a run"}\n', encoding="utf-8")
+    assert main(["eval-history", "--history", str(history_path)]) == 2
+    assert "error:" in capsys.readouterr().err
 
 
 def test_cli_analyze_multiple_references(tmp_path, capsys):

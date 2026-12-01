@@ -84,7 +84,7 @@ server is exercised by `examples/api_demo.py` and `webui_demo.py`.
 
 ## Tests and demos
 
-- `tests/` — 541 pytest tests (unit + API handler + CLI + Web UI),
+- `tests/` — 547 pytest tests (unit + API handler + CLI + Web UI),
   run with `pytest -q` after `python examples/make_samples.py`
   (the sample WAVs are generated, not committed).
 - `examples/*_demo.py` — one runnable demo per feature, each with a

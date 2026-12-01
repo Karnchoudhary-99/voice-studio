@@ -20,6 +20,7 @@ from voice_studio.batch import (
     write_result_json,
 )
 from voice_studio.bundle import BundleError, export_bundle, import_bundle
+from voice_studio.clone import VoiceModel, clone_voice, describe_model
 from voice_studio.dialogue import parse_dialogue_script, render_dialogue
 from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
@@ -514,9 +515,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reference WAV to include in the bundle (repeatable).",
     )
 
-    bundle_import = bundle_sub.add_parser(
-        "import", help="Import a voice from a .voice bundle."
-    )
+    bundle_import = bundle_sub.add_parser("import", help="Import a voice from a .voice bundle.")
     bundle_import.add_argument("file", help="Bundle file to import.")
     bundle_import.add_argument(
         "--overwrite", action="store_true", help="Replace a voice with the same name."

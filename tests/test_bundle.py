@@ -165,8 +165,17 @@ def test_cli_bundle_export_and_import(tmp_path, library, capsys):
     lib_dir = str(tmp_path / "library")
     bundle = tmp_path / "alice.voice"
     code = main(
-        ["--library", lib_dir, "bundle", "export", "Alice", "--out", str(bundle),
-         "--reference", str(tmp_path / "alice.wav")]
+        [
+            "--library",
+            lib_dir,
+            "bundle",
+            "export",
+            "Alice",
+            "--out",
+            str(bundle),
+            "--reference",
+            str(tmp_path / "alice.wav"),
+        ]
     )
     assert code == 0
     assert "Exported voice 'Alice'" in capsys.readouterr().out

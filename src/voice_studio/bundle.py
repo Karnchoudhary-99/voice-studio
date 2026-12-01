@@ -20,12 +20,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from voice_studio.analyze import SpeakerProfile
 from voice_studio.library import LibraryEntry, VoiceLibrary
 
 BUNDLE_FORMAT = "voice-studio-bundle"
@@ -148,6 +146,8 @@ def import_bundle(
             if ref not in archive.namelist():
                 raise BundleError(f"bundle lists missing reference: {ref}")
     try:
-        return library.add(entry.profile, tags=list(entry.tags), notes=entry.notes, overwrite=overwrite)
+        return library.add(
+            entry.profile, tags=list(entry.tags), notes=entry.notes, overwrite=overwrite
+        )
     except ValueError as exc:
         raise BundleError(str(exc)) from exc

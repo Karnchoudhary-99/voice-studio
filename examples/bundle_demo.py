@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from voice_studio.analyze import analyze_reference
 from voice_studio.audio import write_wav
 from voice_studio.bundle import BundleError, export_bundle, import_bundle
-from voice_studio.clone import VoiceModel, clone_voice
+from voice_studio.clone import VoiceModel
 from voice_studio.embedding import cosine_similarity
 from voice_studio.library import VoiceLibrary
 from voice_studio.synth import SPEAKER_A, synthesize_utterance
@@ -39,7 +39,9 @@ def main_demo() -> int:
         write_wav(ref_wav, samples, SAMPLE_RATE)
         library.add(analyze_reference(ref_wav, name="Alice").profile, tags=["demo"])
 
-        bundle = export_bundle(library.get("Alice"), os.path.join(tmp, "alice"), references=[ref_wav])
+        bundle = export_bundle(
+            library.get("Alice"), os.path.join(tmp, "alice"), references=[ref_wav]
+        )
         print(f"Bundle written: {bundle} ({os.path.getsize(bundle)} bytes)")
 
         fresh = VoiceLibrary(os.path.join(tmp, "fresh"))

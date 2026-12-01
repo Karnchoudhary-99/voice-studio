@@ -77,6 +77,15 @@ by feature rather than by day.
   (`help`, `list`, `analyze`, `speak`, `clone`, `compare`, `quit`);
   spoken and cloned audio lands in `repl-out/`, and bad input comes
   back as an `error:` line instead of killing the session.
+- API token authentication: `voice-studio serve --token SECRET`
+  (or `--token-file FILE`, or the `VOICE_STUDIO_TOKEN` environment
+  variable) requires `Authorization: Bearer <token>` on every
+  `/v1/*` route — 401 `{"error": "unauthorized"}` otherwise, checked
+  before routing so unauthenticated callers cannot probe routes.
+  Tokens compare with `hmac.compare_digest`. `GET /` (Web UI) and
+  `GET /health` stay public; the Web UI has a token box (session
+  storage, this tab only) so the browser keeps working against a
+  locked server.
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

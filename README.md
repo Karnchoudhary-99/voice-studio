@@ -794,6 +794,23 @@ API client, not a second implementation.
 python examples/webui_demo.py
 ```
 
+## Documentation
+
+- `docs/architecture.md` — module map, data flows and design
+  decisions, for anyone reviewing or extending the code.
+- `CHANGELOG.md` — what changed, with the measured numbers behind
+  each feature.
+- `docs/*-baseline.md` — one measured baseline per feature
+  (styles, prosody, SSML, lexicon, effects, dialogue, narration,
+  verification, quality, evaluation, morphing).
+- Packaging: `pip install -e .` from a checkout, or `pip install`
+  from the wheel / source distribution. The sdist ships the
+  changelog, the `docs/` guides and baselines and the runnable
+  `examples/` demos (see `MANIFEST.in`); generated sample audio is
+  never shipped — regenerate it with
+  `python examples/make_samples.py`. Check the install with
+  `voice-studio --version`.
+
 ## Honest limitations
 
 - This is a studio prototype, not a production TTS engine: the

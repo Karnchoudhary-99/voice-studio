@@ -26,6 +26,10 @@ can be driven from another process, a web page, or a curl tour:
   ``[voice]``-tagged turns, optional ``:style`` per turn) in the
   library's voices, joined with a gap or a crossfade; returns the
   joined WAV plus a per-turn report.
+- ``POST /v1/narrate`` — render a long-form narration document
+  (``"document"``: ``# `` title, ``## `` chapters, ``@voice``/``@style``
+  directives) in the library's voices; returns the joined WAV plus a
+  per-chapter report, and the SRT captions when ``"srt"`` is true.
 - ``POST /v1/evaluate`` — score audio against a speaker profile.
 - ``POST /v1/verify`` — accept/reject a clip against a claimed voice.
 
@@ -62,6 +66,7 @@ from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
+from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.prosody import speak_with_prosody
 from voice_studio.style import parse_style
 from voice_studio.tts import speak
@@ -200,6 +205,8 @@ class VoiceStudioApi:
             return self._speak(request.json_body())
         if method == "POST" and path == "/v1/dialogue":
             return self._dialogue(request.json_body())
+        if method == "POST" and path == "/v1/narrate":
+            return self._narrate(request.json_body())
         if method == "POST" and path == "/v1/evaluate":
             return self._evaluate(request.json_body())
         if method == "POST" and path == "/v1/verify":
@@ -472,6 +479,61 @@ class VoiceStudioApi:
                 "mean_similarity": result.mean_similarity,
                 "summary": result.describe(),
                 "lines": [line.to_dict() for line in result.lines],
+            },
+        )
+
+    def _narrate(self, data: dict) -> Response:
+        document = data.get("document")
+        if not isinstance(document, str) or not document.strip():
+            raise ApiError(400, "field 'document' must be a non-empty string")
+        seed = data.get("seed", 0)
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ApiError(400, "field 'seed' must be an integer")
+        chapter_gap_s = data.get("chapter_gap_s", 1.0)
+        if (
+            not isinstance(chapter_gap_s, (int, float))
+            or isinstance(chapter_gap_s, bool)
+            or chapter_gap_s < 0
+        ):
+            raise ApiError(400, "field 'chapter_gap_s' must be a non-negative number")
+        paragraph_gap_s = data.get("paragraph_gap_s", 0.6)
+        if (
+            not isinstance(paragraph_gap_s, (int, float))
+            or isinstance(paragraph_gap_s, bool)
+            or paragraph_gap_s < 0
+        ):
+            raise ApiError(400, "field 'paragraph_gap_s' must be a non-negative number")
+        default_voice = data.get("default_voice")
+        if default_voice is not None and not isinstance(default_voice, str):
+            raise ApiError(400, "field 'default_voice' must be a voice name string")
+        want_srt = data.get("srt", False)
+        if not isinstance(want_srt, bool):
+            raise ApiError(400, "field 'srt' must be a boolean")
+        try:
+            parsed = parse_narration_document(document)
+            result = render_narration(
+                parsed,
+                self.library,
+                seed=seed,
+                chapter_gap_s=float(chapter_gap_s),
+                paragraph_gap_s=float(paragraph_gap_s),
+                default_voice=default_voice,
+            )
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
+        return Response(
+            200,
+            {
+                "wav_base64": _wav_base64(result.samples, TARGET_SAMPLE_RATE),
+                "sample_rate": TARGET_SAMPLE_RATE,
+                "title": result.title,
+                "duration_s": result.duration_s,
+                "n_chapters": result.n_chapters,
+                "n_words": result.n_words,
+                "mean_similarity": result.mean_similarity,
+                "summary": result.describe(),
+                "chapters": [chapter.to_dict() for chapter in result.chapters],
+                "srt": to_srt(result) if want_srt else None,
             },
         )
 

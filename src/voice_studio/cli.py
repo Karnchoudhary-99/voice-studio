@@ -377,7 +377,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Run independent tasks concurrently on N threads (1..16; "
-        "overrides the job file's \"workers\" key, default 1).",
+        'overrides the job file\'s "workers" key, default 1).',
     )
     batch_cmd.add_argument("--report", help="Write a Markdown report of the run to this path.")
     batch_cmd.add_argument(

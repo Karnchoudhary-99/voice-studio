@@ -61,6 +61,12 @@ by feature rather than by day.
   warnings (similarity/overall drops, pitch growth, pass → fail
   flips); the two-seed baseline shows the clone-b-as-a case is
   seed-sensitive (0.860 at seed 0, 0.561 at seed 1).
+- Parallel batch execution: job files take a `"workers"` key
+  (1–16, default 1) and `voice-studio batch` takes `--workers N`;
+  independent tasks run on a thread pool with results in task order
+  (identical output to a sequential run). Measured 1.31x on a
+  6-task speak job (1.93 s → 1.48 s); TTS is largely GIL-bound,
+  so the gain is modest on short jobs.
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

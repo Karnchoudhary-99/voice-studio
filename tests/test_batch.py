@@ -653,15 +653,16 @@ def test_narrate_task_needs_out(tmp_path):
 def test_validate_workers_bounds():
     assert validate_workers(1) == 1
     assert validate_workers(MAX_WORKERS) == MAX_WORKERS
-    for bad in (0, -1, MAX_WORKERS + 1, 2.5, "4", None, True):
+    for bad in (0, -1, MAX_WORKERS + 1):
         with pytest.raises(ValueError):
+            validate_workers(bad)
+    for bad in (2.5, "4", None, True):
+        with pytest.raises(TypeError):
             validate_workers(bad)
 
 
 def test_load_job_file_parses_workers(tmp_path):
-    path = _write_jobs(
-        tmp_path, [{"type": "speak", "text": "Hi.", "out": "hi.wav"}], workers=4
-    )
+    path = _write_jobs(tmp_path, [{"type": "speak", "text": "Hi.", "out": "hi.wav"}], workers=4)
     assert load_job_file(path).workers == 4
 
 
@@ -675,7 +676,7 @@ def test_load_job_file_rejects_bad_workers(tmp_path):
         path = _write_jobs(
             tmp_path, [{"type": "speak", "text": "Hi.", "out": "hi.wav"}], workers=bad
         )
-        with pytest.raises(ValueError, match="workers"):
+        with pytest.raises((ValueError, TypeError), match="workers"):
             load_job_file(path)
 
 
@@ -731,7 +732,9 @@ def test_run_batch_parallel_stop_on_error_skips_pending(tmp_path, library):
 def test_run_batch_parallel_progress_called_per_task(tmp_path, library):
     path = _write_jobs(tmp_path, _four_speak_jobs(), defaults={"voice": "Alice"}, out_dir="out")
     seen: list[int] = []
-    result = run_batch(load_job_file(path), library, workers=4, progress=lambda r: seen.append(r.index))
+    result = run_batch(
+        load_job_file(path), library, workers=4, progress=lambda r: seen.append(r.index)
+    )
     assert result.passed
     assert sorted(seen) == [0, 1, 2, 3]
 

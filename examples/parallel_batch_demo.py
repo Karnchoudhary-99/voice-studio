@@ -76,7 +76,9 @@ def main_demo() -> int:
         print(f"Sequential: {seq_time:.2f}s")
         print(f"Parallel (4 workers): {par_time:.2f}s")
         print(f"Speedup: {seq_time / par_time:.2f}x")
-        print(f"Mean similarity: {sum(r.measurements['similarity'] for r in seq_result.results) / len(TEXTS):.3f} (identical in both runs)")
+        print(
+            f"Mean similarity: {sum(r.measurements['similarity'] for r in seq_result.results) / len(TEXTS):.3f} (identical in both runs)"
+        )
         return 0
 
 

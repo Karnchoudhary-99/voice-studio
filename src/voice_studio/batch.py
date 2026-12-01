@@ -90,7 +90,7 @@ def validate_workers(value: object) -> int:
     since ``True`` is an ``int`` in Python.
     """
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"'workers' must be an integer, got {value!r}")
+        raise TypeError(f"'workers' must be an integer, got {value!r}")
     if value < 1 or value > MAX_WORKERS:
         raise ValueError(f"'workers' must be between 1 and {MAX_WORKERS}, got {value}")
     return value
@@ -690,9 +690,7 @@ def _run_parallel(
                     stopped = True
                 submit_next()
         for task in pending:
-            results[task.index] = TaskResult(
-                index=task.index, kind=task.kind, status="skipped"
-            )
+            results[task.index] = TaskResult(index=task.index, kind=task.kind, status="skipped")
     ordered = [results[task.index] for task in job.tasks]
     return BatchResult(results=ordered, duration_s=time.monotonic() - started)
 

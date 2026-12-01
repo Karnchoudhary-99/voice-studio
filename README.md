@@ -18,6 +18,7 @@ reference recording, then speak any text in that voice.
 - [x] Multi-reference profiles (average several clips, denoise + level conditioning)
 - [x] HTTP API (JSON endpoints + `voice-studio serve`)
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
+- [x] Parallel batch execution (job-file `workers` / `--workers N`, task-ordered results)
 - [x] Speaker verification (accept/reject a clip against a profile, EER-calibrated threshold)
 - [x] Voice morphing (blend two profiles into a new voice)
 - [x] Speaker identification (rank a clip against every library voice)

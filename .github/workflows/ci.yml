@@ -51,3 +51,4 @@ jobs:
       - run: python examples/dialogue_demo.py
       - run: python examples/narration_demo.py
       - run: python examples/eval_history_demo.py
+      - run: python examples/parallel_batch_demo.py

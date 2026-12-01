@@ -17,6 +17,9 @@ another API client.
 - **Verify** — check a clip against the selected voice.
 - **Dialogue** — render a ``[voice]``-tagged script as a conversation
   between library voices, with a gap or a crossfade between turns.
+- **Narration** — render a long-form document (``# `` title,
+  ``## `` chapters, ``@voice``/``@style`` directives) as an audiobook
+  chapter, with chapter/paragraph gaps and downloadable SRT captions.
 
 Everything is dependency-free: plain HTML/CSS/JS, no CDN, no build
 step. Audio travels as base64 WAV, exactly as the API documents.
@@ -169,6 +172,47 @@ library, or analyse a new reference first.</p>
     <audio id="dialogue-audio" controls></audio>
     <p><a id="dialogue-download" download="dialogue.wav">Download WAV</a></p>
     <pre id="dialogue-result"></pre>
+  </div>
+</section>
+
+<section id="narration-section">
+  <h2>7. Render a narration document</h2>
+  <label for="narration-document">Document (# title, ## chapters, @voice / @style directives)</label>
+  <textarea id="narration-document"># Mars Log
+@voice alice
+@style calm
+
+## Chapter One: Arrival
+The dome lights came on at dawn. Nobody had slept.
+
+## Chapter Two: The Storm
+@voice bob
+@style excited
+Dust rolled over the ridge like a red tide.</textarea>
+  <div class="row">
+    <div>
+      <label for="narration-voice">Default voice (chapters without @voice)</label>
+      <input id="narration-voice" type="text" placeholder="alice" value="">
+    </div>
+    <div>
+      <label for="narration-chapter-gap">Gap between chapters (seconds)</label>
+      <input id="narration-chapter-gap" type="text" value="1.0">
+    </div>
+    <div>
+      <label for="narration-paragraph-gap">Gap between paragraphs (seconds)</label>
+      <input id="narration-paragraph-gap" type="text" value="0.6">
+    </div>
+    <div>
+      <label>Captions</label>
+      <label><input id="narration-srt" type="checkbox" checked> Include SRT captions</label>
+    </div>
+  </div>
+  <button id="narration-btn" type="button">Render narration</button>
+  <div id="narration-out" hidden>
+    <audio id="narration-audio" controls></audio>
+    <p><a id="narration-download" download="narration.wav">Download WAV</a>
+    <a id="narration-srt-download" download="narration.srt" hidden>Download SRT</a></p>
+    <pre id="narration-result"></pre>
   </div>
 </section>
 
@@ -433,6 +477,53 @@ $("dialogue-btn").addEventListener("click", async () => {
     );
   } catch (err) {
     setStatus("Dialogue failed: " + err.message, "error");
+  }
+});
+
+$("narration-btn").addEventListener("click", async () => {
+  try {
+    const document = $("narration-document").value.trim();
+    if (!document) {
+      throw new Error("type a narration document first");
+    }
+    const chapterGap = parseFloat($("narration-chapter-gap").value);
+    if (Number.isNaN(chapterGap) || chapterGap < 0) {
+      throw new Error("chapter gap must be a non-negative number of seconds");
+    }
+    const paragraphGap = parseFloat($("narration-paragraph-gap").value);
+    if (Number.isNaN(paragraphGap) || paragraphGap < 0) {
+      throw new Error("paragraph gap must be a non-negative number of seconds");
+    }
+    const defaultVoice = $("narration-voice").value.trim();
+    setStatus("Rendering narration …");
+    const data = await apiCall("/v1/narrate", {
+      document: document,
+      default_voice: defaultVoice || undefined,
+      chapter_gap_s: chapterGap,
+      paragraph_gap_s: paragraphGap,
+      srt: $("narration-srt").checked,
+    });
+    showAudio("narration-out", "narration-audio", "narration-download", data.wav_base64,
+      "narration-result", {
+        title: data.title, duration_s: data.duration_s,
+        n_chapters: data.n_chapters, n_words: data.n_words,
+        mean_similarity: data.mean_similarity, chapters: data.chapters,
+      });
+    const srtLink = $("narration-srt-download");
+    if (data.srt) {
+      srtLink.href = "data:text/plain;charset=utf-8," + encodeURIComponent(data.srt);
+      srtLink.hidden = false;
+    } else {
+      srtLink.hidden = true;
+    }
+    setStatus(
+      "Rendered " + data.n_chapters + " chapters, " + data.n_words + " words in "
+      + data.duration_s.toFixed(1) + " s (mean similarity "
+      + data.mean_similarity.toFixed(3) + ").",
+      "ok",
+    );
+  } catch (err) {
+    setStatus("Narration failed: " + err.message, "error");
   }
 });
 

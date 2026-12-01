@@ -15,6 +15,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
+      - run: pip install build
       - run: ruff check src tests examples
       - run: ruff format --check src tests examples
       # The sample WAVs must exist before pytest: several tests read
@@ -22,7 +23,13 @@ jobs:
       # on a fresh checkout because make_samples.py ran after pytest).
       - run: python examples/make_samples.py
       - run: pytest -q
-      - run: pip wheel . --no-deps -w /tmp/dist
+      # The sdist must ship the changelog, guides and demos (MANIFEST.in),
+      # never generated sample audio — and the installed console script
+      # must answer --version.
+      - run: python -m build --sdist --wheel --outdir /tmp/dist
+      - run: tar tzf /tmp/dist/voice_studio-*.tar.gz | grep -E 'CHANGELOG.md|docs/architecture.md|examples/clone_demo.py'
+      - run: test $(tar tzf /tmp/dist/voice_studio-*.tar.gz | grep -c '\.wav$') = 0
+      - run: voice-studio --version
       - run: python examples/clone_demo.py
       - run: python examples/speak_demo.py
       - run: python examples/library_demo.py

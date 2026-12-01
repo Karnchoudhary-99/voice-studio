@@ -2,6 +2,7 @@
 
 import itertools
 
+import numpy as np
 import pytest
 
 from voice_studio.analyze import analyze_reference
@@ -9,7 +10,10 @@ from voice_studio.audio import write_wav
 from voice_studio.library import VoiceLibrary
 from voice_studio.narration import (
     NarrationChapter,
+    format_srt_timestamp,
     parse_narration_document,
+    render_narration,
+    to_srt,
     word_timings,
 )
 from voice_studio.synth import SPEAKER_A, SPEAKER_B, synthesize_utterance
@@ -171,3 +175,108 @@ def test_word_timings_punctuation_only_token_skipped(library):
 def test_word_timings_unspeakable_text_rejected(library):
     with pytest.raises(ValueError, match="nothing speakable"):
         word_timings("... !!!", _model(library))
+
+
+# --- Rendering -----------------------------------------------------------
+
+
+def test_render_two_chapters(library):
+    document = parse_narration_document(DOCUMENT)
+    result = render_narration(document, library)
+    assert result.title == "Mars Log"
+    assert result.n_chapters == 2
+    assert result.n_words == 29
+    assert result.duration_s > 0
+    assert result.mean_similarity > 0.8
+    first, second = result.chapters
+    assert first.voice == "alice"
+    assert first.style == "calm"
+    assert second.voice == "bob"
+    assert second.style == "excited"
+    assert first.start_s == 0.0
+    # The second chapter starts one chapter gap after the first ends.
+    assert second.start_s == pytest.approx(first.start_s + first.duration_s + 1.0, abs=0.01)
+    # The whole narration is the chapters plus the one gap between them.
+    assert result.duration_s == pytest.approx(first.duration_s + second.duration_s + 1.0, abs=0.01)
+
+
+def test_render_paragraph_gap(library):
+    document = parse_narration_document(DOCUMENT)
+    result = render_narration(document, library)
+    first = result.chapters[0]
+    assert len(first.paragraphs) == 2
+    para1, para2 = first.paragraphs
+    assert para2.start_s == pytest.approx(para1.start_s + para1.duration_s + 0.6, abs=0.01)
+    assert para1.words, "paragraph keeps its word timings"
+    assert para1.words[0].start_s == 0.0
+    assert para1.words[0].word == "the"
+
+
+def test_render_default_voice(library):
+    document = parse_narration_document("## One\nHello there.\n")
+    result = render_narration(document, library, default_voice="alice")
+    assert result.chapters[0].voice == "alice"
+    assert result.mean_similarity > 0.8
+
+
+def test_render_chapter_without_voice_rejected(library):
+    document = parse_narration_document("## One\nHello there.\n")
+    with pytest.raises(ValueError, match="has no voice"):
+        render_narration(document, library)
+
+
+def test_render_unknown_voice_rejected(library):
+    document = parse_narration_document("@voice carol\n## One\nHello there.\n")
+    with pytest.raises(ValueError, match="not in the library"):
+        render_narration(document, library)
+
+
+def test_render_negative_gaps_rejected(library):
+    document = parse_narration_document(DOCUMENT)
+    with pytest.raises(ValueError, match="chapter_gap_s"):
+        render_narration(document, library, chapter_gap_s=-0.5)
+    with pytest.raises(ValueError, match="paragraph_gap_s"):
+        render_narration(document, library, paragraph_gap_s=-0.5)
+
+
+def test_render_deterministic(library):
+    document = parse_narration_document(DOCUMENT)
+    first = render_narration(document, library, seed=7)
+    second = render_narration(document, library, seed=7)
+    assert np.array_equal(first.samples, second.samples)
+
+
+# --- SRT captions --------------------------------------------------------
+
+
+def test_format_srt_timestamp():
+    assert format_srt_timestamp(0) == "00:00:00,000"
+    assert format_srt_timestamp(61.5) == "00:01:01,500"
+    assert format_srt_timestamp(3661.234) == "01:01:01,234"
+    with pytest.raises(ValueError, match="must not be negative"):
+        format_srt_timestamp(-1)
+
+
+def test_to_srt_one_entry_per_sentence(library):
+    document = parse_narration_document(DOCUMENT)
+    result = render_narration(document, library)
+    srt = to_srt(result)
+    entries = [block for block in srt.strip().split("\n\n") if block]
+    # Chapter 1: 2 sentences + 1 sentence; chapter 2: 1 sentence.
+    assert len(entries) == 4
+    first = entries[0].splitlines()
+    assert first[0] == "1"
+    assert first[1].startswith("00:00:00,000 --> ")
+    assert first[2] == "the dome lights came on at dawn."
+    last = entries[-1].splitlines()
+    assert last[0] == "4"
+    assert last[2] == "dust rolled over the ridge like a red tide."
+    # Timestamps never go backwards.
+    starts = []
+    for entry in entries:
+        timestamp = entry.splitlines()[1]
+        start = timestamp.split(" --> ")[0]
+        hours, minutes, rest = start.split(":")
+        secs, millis = rest.split(",")
+        starts.append(int(hours) * 3600 + int(minutes) * 60 + int(secs) + int(millis) / 1000)
+    assert starts == sorted(starts)

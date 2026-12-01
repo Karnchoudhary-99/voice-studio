@@ -51,9 +51,10 @@ import numpy as np
 from voice_studio.audio import TARGET_SAMPLE_RATE
 from voice_studio.clone import VoiceModel, adapt_speaker_spec
 from voice_studio.lexicon import Lexicon
+from voice_studio.library import VoiceLibrary
 from voice_studio.style import StylePreset
 from voice_studio.synth import SPEAKER_A, SpeakerSpec
-from voice_studio.tts import normalize_text, plan_segments
+from voice_studio.tts import normalize_text, plan_segments, speak
 
 __all__ = [
     "NarrationChapter",
@@ -62,7 +63,10 @@ __all__ = [
     "NarrationParagraphResult",
     "NarrationResult",
     "WordTiming",
+    "format_srt_timestamp",
     "parse_narration_document",
+    "render_narration",
+    "to_srt",
     "word_timings",
 ]
 
@@ -365,3 +369,191 @@ def word_timings(
     if start is not None and index < len(words):
         timings.append(WordTiming(words[index], start, end))
     return timings
+
+
+# --- Rendering -----------------------------------------------------------
+
+
+def render_narration(
+    document: NarrationDocument,
+    library: VoiceLibrary,
+    seed: int = 0,
+    sample_rate: int = TARGET_SAMPLE_RATE,
+    chapter_gap_s: float = 1.0,
+    paragraph_gap_s: float = 0.6,
+    default_voice: str | None = None,
+    default_style: str = "neutral",
+    lexicon: Lexicon | None = None,
+    base_spec: SpeakerSpec = SPEAKER_A,
+) -> NarrationResult:
+    """Render a parsed narration document into one joined WAV.
+
+    Each paragraph is spoken in its chapter's voice and style
+    (``default_voice`` covers chapters with no ``@voice`` directive;
+    a chapter with no voice at all raises ``ValueError``). Paragraphs
+    inside a chapter are joined with ``paragraph_gap_s`` seconds of
+    silence, chapters with ``chapter_gap_s``. ``seed`` is offset per
+    paragraph, so repeated renders stay deterministic but paragraphs
+    do not share the exact same pitch wander. A chapter's pitch and
+    similarity are duration-weighted means over its paragraphs.
+    """
+    if not document.chapters:
+        raise ValueError("narration document has no chapters")
+    if chapter_gap_s < 0:
+        raise ValueError("chapter_gap_s must not be negative")
+    if paragraph_gap_s < 0:
+        raise ValueError("paragraph_gap_s must not be negative")
+
+    joined: np.ndarray | None = None
+    chapter_results: list[NarrationChapterResult] = []
+    counter = 0
+    for chapter in document.chapters:
+        voice = chapter.voice or default_voice
+        if voice is None:
+            raise ValueError(
+                f"chapter {chapter.title!r} has no voice: add an @voice "
+                "directive or pass a default voice"
+            )
+        style = chapter.style or default_style
+        try:
+            profile = library.get(voice).profile
+        except KeyError as exc:
+            available = ", ".join(library.names()) or "(library is empty)"
+            raise ValueError(
+                f"voice {voice!r} is not in the library (available: {available})"
+            ) from exc
+        model = VoiceModel.from_profile(profile)
+        chapter_start = 0.0
+        if joined is not None and chapter_results:
+            gap = np.zeros(round(chapter_gap_s * sample_rate), dtype=np.float32)
+            joined = np.concatenate([joined, gap])
+            chapter_start = len(joined) / sample_rate
+        paragraph_results: list[NarrationParagraphResult] = []
+        for paragraph in chapter.paragraphs:
+            if joined is not None and paragraph_results:
+                gap = np.zeros(round(paragraph_gap_s * sample_rate), dtype=np.float32)
+                joined = np.concatenate([joined, gap])
+            try:
+                spoken = speak(
+                    paragraph,
+                    model,
+                    seed=seed + counter,
+                    sample_rate=sample_rate,
+                    base_spec=base_spec,
+                    style=style,
+                    lexicon=lexicon,
+                )
+            except ValueError as exc:
+                raise ValueError(f"chapter {chapter.title!r}: {exc}") from exc
+            paragraph_start = len(joined) / sample_rate if joined is not None else 0.0
+            timings = word_timings(
+                paragraph,
+                model,
+                style=style,
+                seed=seed + counter,
+                sample_rate=sample_rate,
+                lexicon=lexicon,
+                base_spec=base_spec,
+            )
+            counter += 1
+            paragraph_results.append(
+                NarrationParagraphResult(
+                    text=spoken.text,
+                    start_s=round(paragraph_start, 3),
+                    duration_s=spoken.duration_s,
+                    n_words=spoken.n_words,
+                    mean_f0=spoken.mean_f0,
+                    similarity=spoken.similarity,
+                    words=timings,
+                )
+            )
+            joined = spoken.samples if joined is None else np.concatenate([joined, spoken.samples])
+        chapter_duration = sum(p.duration_s for p in paragraph_results) + (
+            paragraph_gap_s * max(len(paragraph_results) - 1, 0)
+        )
+        spoken_duration = sum(p.duration_s for p in paragraph_results)
+        weighted_f0 = sum(p.mean_f0 * p.duration_s for p in paragraph_results) / max(
+            spoken_duration, 1e-9
+        )
+        weighted_sim = sum(p.similarity * p.duration_s for p in paragraph_results) / max(
+            spoken_duration, 1e-9
+        )
+        chapter_results.append(
+            NarrationChapterResult(
+                title=chapter.title,
+                voice=voice,
+                style=style,
+                start_s=round(chapter_start, 3),
+                duration_s=round(chapter_duration, 3),
+                n_words=sum(p.n_words for p in paragraph_results),
+                mean_f0=round(weighted_f0, 1),
+                target_f0=model.mean_f0,
+                similarity=round(weighted_sim, 3),
+                paragraphs=paragraph_results,
+            )
+        )
+    assert joined is not None
+    title = document.title or chapter_results[0].title
+    return NarrationResult(
+        samples=joined.astype(np.float32),
+        sample_rate=sample_rate,
+        chapters=chapter_results,
+        title=title,
+    )
+
+
+# --- SRT captions --------------------------------------------------------
+
+
+def format_srt_timestamp(seconds: float) -> str:
+    """Format seconds as an SRT timestamp (``HH:MM:SS,mmm``)."""
+    if seconds < 0:
+        raise ValueError("SRT timestamp must not be negative")
+    total_ms = round(seconds * 1000)
+    hours, remainder = divmod(total_ms, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    secs, millis = divmod(remainder, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+
+def to_srt(result: NarrationResult) -> str:
+    """Export a rendered narration as SRT captions, one entry per sentence.
+
+    Each entry spans from its first word's start to its last word's
+    end, so the captions track the audio rather than the chapter
+    boundaries — the chapter index (see :meth:`NarrationResult.to_dict`)
+    is the place for chapter starts. Sentence splits are punctuation
+    based: a word ending in ``.``, ``?`` or ``!`` ends its sentence.
+    The caption text is the normalised spoken text (lowercase, digits
+    spelled out), exactly what the audio says.
+    """
+    entries: list[tuple[float, float, str]] = []
+    for chapter in result.chapters:
+        for paragraph in chapter.paragraphs:
+            current: list[WordTiming] = []
+            for timing in paragraph.words:
+                current.append(timing)
+                if timing.word[-1:] in ".?!":
+                    entries.append(
+                        (
+                            paragraph.start_s + current[0].start_s,
+                            paragraph.start_s + current[-1].end_s,
+                            " ".join(word.word for word in current),
+                        )
+                    )
+                    current = []
+            if current:
+                entries.append(
+                    (
+                        paragraph.start_s + current[0].start_s,
+                        paragraph.start_s + current[-1].end_s,
+                        " ".join(word.word for word in current),
+                    )
+                )
+    lines: list[str] = []
+    for index, (start, end, text) in enumerate(entries, start=1):
+        lines.append(str(index))
+        lines.append(f"{format_srt_timestamp(start)} --> {format_srt_timestamp(end)}")
+        lines.append(text)
+        lines.append("")
+    return "\n".join(lines)

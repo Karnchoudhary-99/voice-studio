@@ -10,7 +10,10 @@ at record time instead of blamed on the cloning later.
 The measurements are deliberately plain: duration and voiced
 fraction (frame-energy gating, the same rule ``trim_silence`` uses),
 level and clipping, an SNR estimate from the quietest frames, and
-pitch stability in semitones over voiced frames. Nothing here needs
+pitch stability in semitones over voiced frames. Two VAD readings
+round it out — how many speech segments the clip holds and how long
+its longest pause runs — so a recording that is one long take reads
+differently from one stitched out of fragments. Nothing here needs
 a model — it runs on the same numpy-only stack as the rest of the
 studio.
 """
@@ -30,6 +33,7 @@ from voice_studio.audio import (
     resample,
 )
 from voice_studio.features import pitch_track
+from voice_studio.vad import detect_speech, longest_pause
 
 MIN_USABLE_SPEECH_S = 1.0
 RECOMMENDED_SPEECH_S = 3.0
@@ -52,6 +56,8 @@ class ReferenceQuality:
     snr_db: float | None
     pitch_spread_semitones: float | None
     verdict: str
+    speech_segments: int = 0
+    longest_pause_s: float = 0.0
     issues: list[str] = field(default_factory=list)
     recommendations: list[str] = field(default_factory=list)
 
@@ -70,6 +76,8 @@ class ReferenceQuality:
                 else round(self.pitch_spread_semitones, 2)
             ),
             "verdict": self.verdict,
+            "speech_segments": self.speech_segments,
+            "longest_pause_s": round(self.longest_pause_s, 3),
             "issues": list(self.issues),
             "recommendations": list(self.recommendations),
         }
@@ -149,6 +157,8 @@ def assess_reference(
             snr_db=None,
             pitch_spread_semitones=None,
             verdict="poor",
+            speech_segments=0,
+            longest_pause_s=0.0,
             issues=["recording is empty"],
             recommendations=["record at least 3 seconds of clear speech"],
         )
@@ -160,6 +170,8 @@ def assess_reference(
     frames = frame_signal(samples, sample_rate)
     hop_s = 0.010
     frame_s = 0.025
+    segments = detect_speech(samples, sample_rate)
+    pause_s = longest_pause(samples, sample_rate)
     if len(frames):
         energies = frame_energy(frames)
         peak_energy = float(np.max(energies))
@@ -301,6 +313,8 @@ def assess_reference(
         snr_db=snr,
         pitch_spread_semitones=spread,
         verdict=verdict,
+        speech_segments=len(segments),
+        longest_pause_s=pause_s,
         issues=issues,
         recommendations=recommendations,
     )

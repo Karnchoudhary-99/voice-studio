@@ -111,9 +111,39 @@ def test_to_dict_round_trip(clean):
         "snr_db",
         "pitch_spread_semitones",
         "verdict",
+        "speech_segments",
+        "longest_pause_s",
         "issues",
         "recommendations",
     }
+
+
+def test_clean_clip_is_one_speech_segment(clean):
+    quality = assess_reference(clean, SAMPLE_RATE)
+    assert quality.speech_segments == 1
+    assert quality.longest_pause_s == pytest.approx(0.0, abs=0.15)
+
+
+def test_fragmented_clip_reports_segments_and_longest_pause(clean):
+    fragmented = np.concatenate(
+        [
+            np.zeros(16000, dtype=np.float32),
+            clean[:16000],
+            np.zeros(9600, dtype=np.float32),
+            clean[16000:],
+            np.zeros(16000, dtype=np.float32),
+        ]
+    )
+    quality = assess_reference(fragmented, SAMPLE_RATE)
+    assert quality.speech_segments == 2
+    assert quality.longest_pause_s == pytest.approx(1.0, abs=0.15)
+
+
+def test_silence_reports_zero_segments_and_full_pause():
+    quality = assess_reference(np.zeros(48000, dtype=np.float32), SAMPLE_RATE)
+    assert quality.speech_segments == 0
+    assert quality.longest_pause_s == pytest.approx(3.0)
+    assert quality.verdict == "poor"
 
 
 def test_describe_contains_verdict_and_measurements(clean):

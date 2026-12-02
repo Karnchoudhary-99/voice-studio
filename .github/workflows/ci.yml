@@ -56,3 +56,4 @@ jobs:
       - run: python examples/repl_demo.py
       - run: python examples/auth_demo.py
       - run: python examples/ratelimit_demo.py
+      - run: python examples/vad_demo.py

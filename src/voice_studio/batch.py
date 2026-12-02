@@ -31,6 +31,21 @@ Task types:
 - ``verify`` — accept or reject a WAV against a claimed voice; a
   rejected clip fails the task (like a failed evaluation), and
   ``out`` writes a one-line Markdown verdict when given.
+- ``identify`` — rank a WAV against every voice in the library and
+  report the closest matches. Optional ``"threshold"`` (default
+  0.85): the task fails when no voice clears it, so an unknown
+  speaker stops the batch the same way a rejected verification
+  does. Optional ``"top_n"`` (default 3) caps the ranking, and
+  ``"out"`` writes the ranking as Markdown when given.
+- ``matrix`` — compare every library voice against every other and
+  write the similarity matrix. ``"out"`` writes the Markdown table,
+  ``"json_out"`` the machine-readable JSON; optional ``"threshold"``
+  (default 0.95) sets the duplicate-cluster bar.
+- ``quality`` — score a reference recording before cloning it
+  (verdict, measurements, issues, tips). The task fails when the
+  verdict is ``"poor"`` — a bad reference should stop the batch
+  before a clone is built from it. ``"out"`` writes the assessment
+  as Markdown when given.
 - ``dialogue`` — render a scripted conversation (``"script"`` inline,
   or ``"script_file"`` relative to the job file) in the library's
   voices; writes a WAV. Optional ``"gap_s"`` / ``"crossfade_ms"`` /
@@ -70,9 +85,15 @@ from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_file
 from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary
+from voice_studio.matrix import build_matrix_report, format_matrix_report
 from voice_studio.narration import parse_narration_document, render_narration, to_srt
+from voice_studio.quality import assess_file
 from voice_studio.tts import speak
-from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_file
+from voice_studio.verify import (
+    DEFAULT_VERIFY_THRESHOLD,
+    identify_file,
+    verify_file,
+)
 
 JOB_FORMAT_VERSION = 1
 
@@ -96,7 +117,18 @@ def validate_workers(value: object) -> int:
     return value
 
 
-TASK_TYPES = ("speak", "clone", "analyze", "evaluate", "verify", "dialogue", "narrate")
+TASK_TYPES = (
+    "speak",
+    "clone",
+    "analyze",
+    "evaluate",
+    "verify",
+    "dialogue",
+    "narrate",
+    "identify",
+    "matrix",
+    "quality",
+)
 
 # Required fields per task type, beyond "type" itself.
 _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -107,6 +139,9 @@ _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "verify": ("wav",),
     "dialogue": ("out",),
     "narrate": ("out",),
+    "identify": ("wav",),
+    "matrix": (),
+    "quality": ("wav",),
 }
 
 
@@ -180,6 +215,33 @@ def _validate_task(raw: object, index: int) -> BatchTask:
             raise ValueError(f"job {index} (speak): 'effects' is invalid: {exc}") from exc
     if kind == "analyze" and not isinstance(raw["wav"], (str, list)):
         raise ValueError(f"job {index} (analyze): 'wav' must be a path or a list of paths")
+    if kind == "identify":
+        if not isinstance(raw["wav"], str):
+            raise ValueError(f"job {index} (identify): 'wav' must be a path")
+        if "threshold" in raw and not isinstance(raw["threshold"], (int, float)):
+            raise ValueError(f"job {index} (identify): 'threshold' must be a number")
+        if "threshold" in raw and not 0.0 <= raw["threshold"] <= 1.0:
+            raise ValueError(f"job {index} (identify): 'threshold' must be in [0, 1]")
+        if "top_n" in raw and (not isinstance(raw["top_n"], int) or isinstance(raw["top_n"], bool)):
+            raise ValueError(f"job {index} (identify): 'top_n' must be an integer")
+        if "top_n" in raw and raw["top_n"] < 1:
+            raise ValueError(f"job {index} (identify): 'top_n' must be at least 1")
+        if "out" in raw and not isinstance(raw["out"], str):
+            raise ValueError(f"job {index} (identify): 'out' must be a path")
+    if kind == "matrix":
+        if "threshold" in raw and not isinstance(raw["threshold"], (int, float)):
+            raise ValueError(f"job {index} (matrix): 'threshold' must be a number")
+        if "threshold" in raw and not 0.0 <= raw["threshold"] <= 1.0:
+            raise ValueError(f"job {index} (matrix): 'threshold' must be in [0, 1]")
+        if "out" in raw and not isinstance(raw["out"], str):
+            raise ValueError(f"job {index} (matrix): 'out' must be a path")
+        if "json_out" in raw and not isinstance(raw["json_out"], str):
+            raise ValueError(f"job {index} (matrix): 'json_out' must be a path")
+    if kind == "quality":
+        if not isinstance(raw["wav"], str):
+            raise ValueError(f"job {index} (quality): 'wav' must be a path")
+        if "out" in raw and not isinstance(raw["out"], str):
+            raise ValueError(f"job {index} (quality): 'out' must be a path")
     if kind == "dialogue":
         has_script = isinstance(raw.get("script"), str)
         has_file = isinstance(raw.get("script_file"), str)
@@ -593,6 +655,134 @@ def _run_narrate(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskR
     )
 
 
+def _run_identify(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    profiles = [entry.profile for entry in library.list_voices()]
+    result = identify_file(
+        job.input_path(task.get("wav")),
+        profiles,
+        threshold=float(task.get("threshold", DEFAULT_VERIFY_THRESHOLD)),
+        top_n=int(task.get("top_n", 3)),
+    )
+    if result.best is None:
+        summary = f"identified {task.get('wav')!r}: library is empty"
+    else:
+        name, similarity = result.best
+        summary = (
+            f"identified {task.get('wav')!r}: closest {name!r} "
+            f"at {similarity:.3f} — "
+            f"{'identified' if result.identified else 'below threshold'}"
+        )
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(f"# Identification\n\nClip: `{task.get('wav')}`\n\n{result.describe()}\n")
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok" if result.identified else "failed",
+        summary=summary,
+        out=out_path,
+        measurements={
+            "best": result.best[0] if result.best else None,
+            "similarity": round(result.best[1], 3) if result.best else None,
+            "threshold": round(result.threshold, 3),
+            "identified": result.identified,
+            "ranked": [[name, round(similarity, 3)] for name, similarity in result.ranked],
+        },
+        error="" if result.identified else f"no voice clears the {result.threshold:.2f} threshold",
+    )
+
+
+def _run_matrix(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    from voice_studio.matrix import DEFAULT_MATRIX_THRESHOLD
+
+    report = build_matrix_report(
+        library,
+        threshold=float(task.get("threshold", DEFAULT_MATRIX_THRESHOLD)),
+    )
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(format_matrix_report(report))
+    json_path = None
+    if task.get("json_out"):
+        json_path = job.output_path(task.get("json_out"))
+        os.makedirs(os.path.dirname(os.path.abspath(json_path)), exist_ok=True)
+        with open(json_path, "w", encoding="utf-8") as handle:
+            handle.write(report.to_json())
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=report.headline(),
+        out=out_path,
+        measurements={
+            "n_voices": report.n_voices,
+            "n_pairs": report.n_pairs,
+            "mean_similarity": round(report.mean_similarity, 3),
+            "most_similar_pair": (
+                list(report.most_similar_pair) if report.most_similar_pair else None
+            ),
+            "clusters": report.clusters,
+            "json_out": json_path,
+        },
+    )
+
+
+def _run_quality(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    del library  # quality needs no voice, only the recording.
+    quality = assess_file(job.input_path(task.get("wav")))
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        lines = [
+            "# Reference Quality",
+            "",
+            f"Clip: `{task.get('wav')}`",
+            "",
+            f"Verdict: **{quality.verdict}** — {quality.describe()}",
+            "",
+        ]
+        if quality.issues:
+            lines.append("## Issues")
+            lines.append("")
+            lines.extend(f"- {issue}" for issue in quality.issues)
+            lines.append("")
+        if quality.recommendations:
+            lines.append("## Recommendations")
+            lines.append("")
+            lines.extend(f"- {tip}" for tip in quality.recommendations)
+            lines.append("")
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines))
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok" if quality.verdict != "poor" else "failed",
+        summary=(
+            f"quality of {task.get('wav')!r}: {quality.describe()} — "
+            f"{'usable as a reference' if quality.verdict != 'poor' else 'too poor to clone from'}"
+        ),
+        out=out_path,
+        measurements={
+            "verdict": quality.verdict,
+            "duration_s": round(quality.duration_s, 2),
+            "voiced_fraction": round(quality.voiced_fraction, 3),
+            "snr_db": quality.snr_db,
+            "clipping_fraction": round(quality.clipping_fraction, 4),
+            "n_issues": len(quality.issues),
+        },
+        error=(
+            "" if quality.verdict != "poor" else f"reference quality is poor: {quality.describe()}"
+        ),
+    )
+
+
 _RUNNERS = {
     "speak": _run_speak,
     "clone": _run_clone,
@@ -601,6 +791,9 @@ _RUNNERS = {
     "verify": _run_verify,
     "dialogue": _run_dialogue,
     "narrate": _run_narrate,
+    "identify": _run_identify,
+    "matrix": _run_matrix,
+    "quality": _run_quality,
 }
 
 

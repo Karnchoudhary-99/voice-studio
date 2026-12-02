@@ -18,6 +18,7 @@ reference recording, then speak any text in that voice.
 - [x] Multi-reference profiles (average several clips, denoise + level conditioning)
 - [x] HTTP API (JSON endpoints + `voice-studio serve`)
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
+- [x] Batch identify / matrix / quality tasks (rank a clip, audit the library, gate bad references — each with Markdown reports)
 - [x] Parallel batch execution (job-file `workers` / `--workers N`, task-ordered results)
 - [x] Portable voice bundles (`.voice` ZIP: profile + references, checksum-verified import)
 - [x] Interactive REPL (`voice-studio repl`: list/analyze/speak/clone/compare, scripted + EOF-safe)
@@ -653,7 +654,8 @@ python examples/library_batch_demo.py
 ### Batch jobs
 
 One job file runs a whole list of studio tasks in order — speak,
-clone, analyze, evaluate, verify, dialogue, narrate — and records each outcome. A failed task
+clone, analyze, evaluate, verify, dialogue, narrate, identify,
+matrix, quality — and records each outcome. A failed task
 is reported and the batch carries on (unless `--stop-on-error` is
 given), so one bad clip does not lose the rest of the run.
 
@@ -675,10 +677,20 @@ A job file (see `examples/batch-jobs.json`):
     {"type": "evaluate", "wav": "samples/speaker-a-1.wav", "out": "eval.md"},
     {"type": "verify", "wav": "samples/speaker-a-2.wav", "out": "verify.md"},
     {"type": "dialogue", "script": "[Alice] Hello, Bob.\n[Bob] Hi, Alice.", "out": "chat.wav"},
-    {"type": "narrate", "document": "# Mars Log\n\n## Chapter One: Arrival\nThe dome lights came on.", "out": "log.wav", "srt_out": "log.srt"}
+    {"type": "narrate", "document": "# Mars Log\n\n## Chapter One: Arrival\nThe dome lights came on.", "out": "log.wav", "srt_out": "log.srt"},
+    {"type": "identify", "wav": "samples/speaker-a-1.wav", "out": "identify.md"},
+    {"type": "matrix", "out": "matrix.md", "json_out": "matrix.json"},
+    {"type": "quality", "wav": "samples/speaker-a-1.wav", "out": "quality.md"}
   ]
 }
 ```
+
+Three of the task types are checks that can fail the batch on purpose:
+`identify` fails when no library voice clears the threshold (default
+0.85), so an unknown speaker stops the run; `quality` fails when the
+reference verdict is `poor`, so a bad recording never gets cloned;
+`matrix` always passes and writes the full similarity table plus
+duplicate clusters, so a nightly batch can audit the library.
 
 Voices come from the library by name (`"voice"`) or a profile file
 (`"profile"`); a file-level `"defaults"` object supplies a voice for

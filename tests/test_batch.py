@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pytest
 
 from voice_studio.analyze import analyze_reference
@@ -751,3 +752,167 @@ def test_cli_batch_workers_flag_rejects_zero(tmp_path, capsys):
     path = _write_jobs(tmp_path, _four_speak_jobs(), out_dir="out")
     assert main(["batch", path, "--workers", "0"]) == 2
     assert "workers" in capsys.readouterr().err
+
+
+# --- Identify / matrix / quality tasks -------------------------------------
+
+
+def test_load_job_file_identify_ok(tmp_path, base_wav):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "identify", "wav": base_wav, "threshold": 0.9, "top_n": 2, "out": "id.md"}],
+        out_dir="out",
+    )
+    job = load_job_file(path)
+    assert job.tasks[0].kind == "identify"
+    assert job.tasks[0].get("threshold") == 0.9
+    assert job.tasks[0].get("top_n") == 2
+
+
+def test_load_job_file_identify_rejects_bad_fields(tmp_path, base_wav):
+    for bad in [
+        {"type": "identify"},  # missing wav
+        {"type": "identify", "wav": 42},
+        {"type": "identify", "wav": base_wav, "threshold": "high"},
+        {"type": "identify", "wav": base_wav, "threshold": 1.5},
+        {"type": "identify", "wav": base_wav, "threshold": -0.1},
+        {"type": "identify", "wav": base_wav, "top_n": 0},
+        {"type": "identify", "wav": base_wav, "top_n": "three"},
+        {"type": "identify", "wav": base_wav, "top_n": True},
+        {"type": "identify", "wav": base_wav, "out": 7},
+    ]:
+        with pytest.raises((ValueError, TypeError)):
+            load_job_file(_write_jobs(tmp_path, [bad]))
+
+
+def test_run_batch_identify_ok(tmp_path, library, base_wav):
+    # base_wav is speaker A, so Alice must win.
+    path = _write_jobs(tmp_path, [{"type": "identify", "wav": base_wav}], out_dir="out")
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    item = result.results[0]
+    assert item.measurements["best"] == "Alice"
+    assert item.measurements["identified"] is True
+    assert item.measurements["similarity"] > 0.9
+    assert [name for name, _ in item.measurements["ranked"]] == ["Alice", "Bob"]
+
+
+def test_run_batch_identify_fails_below_threshold(tmp_path, library, base_wav):
+    path = _write_jobs(
+        tmp_path, [{"type": "identify", "wav": base_wav, "threshold": 0.999}], out_dir="out"
+    )
+    result = run_batch(load_job_file(path), library)
+    assert not result.passed
+    assert result.results[0].status == "failed"
+    assert "threshold" in result.results[0].error
+
+
+def test_run_batch_identify_top_n_caps_ranking(tmp_path, library, base_wav):
+    path = _write_jobs(tmp_path, [{"type": "identify", "wav": base_wav, "top_n": 1}], out_dir="out")
+    result = run_batch(load_job_file(path), library)
+    assert len(result.results[0].measurements["ranked"]) == 1
+
+
+def test_run_batch_identify_empty_library(tmp_path, base_wav):
+    empty = VoiceLibrary(tmp_path / "empty-library")
+    path = _write_jobs(tmp_path, [{"type": "identify", "wav": base_wav}], out_dir="out")
+    result = run_batch(load_job_file(path), empty)
+    assert result.results[0].status == "failed"
+    assert "empty" in result.results[0].summary
+
+
+def test_run_batch_identify_writes_report(tmp_path, library, base_wav):
+    path = _write_jobs(
+        tmp_path, [{"type": "identify", "wav": base_wav, "out": "id.md"}], out_dir="out"
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    report = (tmp_path / "out" / "id.md").read_text(encoding="utf-8")
+    assert "# Identification" in report
+    assert "Alice" in report
+    assert "Identified as 'Alice'" in report
+    assert result.results[0].out == str(tmp_path / "out" / "id.md")
+
+
+def test_load_job_file_matrix_ok(tmp_path):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "matrix", "threshold": 0.9, "out": "matrix.md", "json_out": "matrix.json"}],
+        out_dir="out",
+    )
+    assert load_job_file(path).tasks[0].kind == "matrix"
+
+
+def test_load_job_file_matrix_rejects_bad_fields(tmp_path):
+    for bad in [
+        {"type": "matrix", "threshold": "high"},
+        {"type": "matrix", "threshold": 1.5},
+        {"type": "matrix", "out": 7},
+        {"type": "matrix", "json_out": 7},
+    ]:
+        with pytest.raises((ValueError, TypeError)):
+            load_job_file(_write_jobs(tmp_path, [bad]))
+
+
+def test_run_batch_matrix_writes_reports(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "matrix", "out": "matrix.md", "json_out": "matrix.json"}],
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    item = result.results[0]
+    assert item.measurements["n_voices"] == 2
+    assert item.measurements["n_pairs"] == 1
+    markdown = (tmp_path / "out" / "matrix.md").read_text(encoding="utf-8")
+    assert "# Voice Similarity Matrix" in markdown
+    assert "Alice" in markdown and "Bob" in markdown
+    data = json.loads((tmp_path / "out" / "matrix.json").read_text(encoding="utf-8"))
+    assert data["voices"] == ["Alice", "Bob"]
+    assert item.out == str(tmp_path / "out" / "matrix.md")
+
+
+def test_run_batch_matrix_empty_library(tmp_path):
+    empty = VoiceLibrary(tmp_path / "empty-library")
+    path = _write_jobs(tmp_path, [{"type": "matrix", "out": "matrix.md"}], out_dir="out")
+    result = run_batch(load_job_file(path), empty)
+    assert result.passed
+    assert result.results[0].measurements["n_voices"] == 0
+    assert "empty" in (tmp_path / "out" / "matrix.md").read_text(encoding="utf-8")
+
+
+def test_load_job_file_quality_ok(tmp_path, base_wav):
+    path = _write_jobs(tmp_path, [{"type": "quality", "wav": base_wav, "out": "q.md"}])
+    assert load_job_file(path).tasks[0].kind == "quality"
+
+
+def test_load_job_file_quality_rejects_bad_fields(tmp_path, base_wav):
+    for bad in [
+        {"type": "quality"},
+        {"type": "quality", "wav": 42},
+        {"type": "quality", "wav": base_wav, "out": 7},
+    ]:
+        with pytest.raises((ValueError, TypeError)):
+            load_job_file(_write_jobs(tmp_path, [bad]))
+
+
+def test_run_batch_quality_ok_and_report(tmp_path, library, base_wav):
+    path = _write_jobs(tmp_path, [{"type": "quality", "wav": base_wav, "out": "q.md"}])
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    item = result.results[0]
+    assert item.measurements["verdict"] in ("excellent", "good", "usable")
+    report = (tmp_path / "q.md").read_text(encoding="utf-8")
+    assert "# Reference Quality" in report
+    assert item.measurements["verdict"] in report
+
+
+def test_run_batch_quality_poor_fails(tmp_path, library):
+    silent = tmp_path / "silent.wav"
+    write_wav(str(silent), np.zeros(16000 * 3, dtype=np.float32), 16000)
+    path = _write_jobs(tmp_path, [{"type": "quality", "wav": str(silent)}])
+    result = run_batch(load_job_file(path), library)
+    assert result.results[0].status == "failed"
+    assert result.results[0].measurements["verdict"] == "poor"
+    assert "poor" in result.results[0].error

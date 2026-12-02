@@ -1,9 +1,9 @@
 """Demo batch processing, end to end.
 
 Builds two synthetic reference voices, writes a job file with one
-task of each type (speak, clone, analyze, evaluate), runs it through
-the ``voice-studio batch`` CLI into a temp directory, and prints the
-Markdown report — nothing is left behind.
+task of each type (speak, clone, analyze, evaluate, identify, matrix,
+quality), runs it through the ``voice-studio batch`` CLI into a temp
+directory, and prints the Markdown report — nothing is left behind.
 
 Usage: python examples/batch_demo.py
 """
@@ -57,6 +57,13 @@ def main_demo() -> int:
                     "out": "alice-2refs.json",
                 },
                 {"type": "evaluate", "wav": base_wav, "out": "eval.md"},
+                {"type": "identify", "wav": base_wav, "out": "identify.md"},
+                {
+                    "type": "matrix",
+                    "out": "matrix.md",
+                    "json_out": "matrix.json",
+                },
+                {"type": "quality", "wav": alice_wav, "out": "quality.md"},
             ],
         }
         jobs_path = os.path.join(tmp, "jobs.json")

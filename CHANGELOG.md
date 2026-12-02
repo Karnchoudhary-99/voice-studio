@@ -127,6 +127,14 @@ by feature rather than by day.
   Two real bugs found by tests: the year 2000 read as "twenty
   hundred", and a currency amount before a sentence period
   (`$12.50.`) never matched — both fixed, with regression tests.
+- Batch jobs gain three task types (`src/voice_studio/batch.py`):
+  `identify` ranks a clip against the whole library (fails when no
+  voice clears the threshold, default 0.85; `top_n` caps the
+  ranking, `out` writes the Markdown ranking); `matrix` writes the
+  full library similarity table as Markdown (`out`) and JSON
+  (`json_out`); `quality` scores a reference before cloning and
+  fails the batch when the verdict is `poor`. The batch demo now
+  runs one task of each new type.
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

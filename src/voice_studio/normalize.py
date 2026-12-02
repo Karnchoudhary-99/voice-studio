@@ -200,6 +200,19 @@ def _expand_time(match: re.Match) -> str:
     return spoken
 
 
+# Standalone ordinals: "1st", "2nd", "3rd", "21st". Runs after dates
+# and times (which consume their own ordinal suffixes first), so a
+# date like "December 3rd 2026" is never double-expanded.
+_ORDINAL_RE = re.compile(r"\b(\d+)(st|nd|rd|th)\b")
+
+
+def _expand_ordinal(match: re.Match) -> str:
+    n = int(match.group(1))
+    if n < 1 or n > MAX_CARDINAL:
+        return match.group(0)
+    return spell_ordinal(n)
+
+
 def _expand_currency(match: re.Match) -> str:
     symbol, whole_raw, cents_raw = match.group(1), match.group(2), match.group(3)
     whole = int(whole_raw.replace(",", ""))
@@ -279,4 +292,5 @@ def expand_spoken_forms(text: str) -> str:
     text = _MONTH_FIRST_RE.sub(_expand_month_first, text)
     text = _DAY_FIRST_RE.sub(_expand_day_first, text)
     text = _TIME_RE.sub(_expand_time, text)
+    text = _ORDINAL_RE.sub(_expand_ordinal, text)
     return text

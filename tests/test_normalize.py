@@ -144,3 +144,11 @@ class TestExpandSpokenForms:
     def test_times_invalid_left_alone(self):
         assert expand_spoken_forms("at 25:00") == "at 25:00"
         assert expand_spoken_forms("at 3:99") == "at 3:99"
+
+    def test_ordinals(self):
+        assert expand_spoken_forms("the 1st of may") == "the first of may"
+        assert expand_spoken_forms("she came 2nd") == "she came second"
+        assert expand_spoken_forms("the 3rd chapter") == "the third chapter"
+        assert expand_spoken_forms("21st century") == "twenty first century"
+        assert expand_spoken_forms("the 100th episode") == "the one hundredth episode"
+        assert expand_spoken_forms("ranked 42nd") == "ranked forty second"

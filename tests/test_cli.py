@@ -288,9 +288,12 @@ def test_cli_analyze_denoise_flags(tmp_path, capsys):
 def test_cli_serve_wires_host_port_and_library(monkeypatch, tmp_path):
     from voice_studio.cli import build_parser
 
+    # Bare `serve` leaves host/port unset at the argparse level so the
+    # config file can supply them; _serve resolves them to the
+    # built-in defaults (127.0.0.1:8000) when nothing is configured.
     args = build_parser().parse_args(["serve"])
-    assert args.host == "127.0.0.1"
-    assert args.port == 8000
+    assert args.host is None
+    assert args.port is None
     args = build_parser().parse_args(["serve", "--host", "0.0.0.0", "--port", "8123"])
     assert args.host == "0.0.0.0"
     assert args.port == 8123

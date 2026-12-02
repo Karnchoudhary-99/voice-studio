@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 
 import numpy as np
@@ -23,6 +24,18 @@ from voice_studio.batch import (
 )
 from voice_studio.bundle import BundleError, export_bundle, import_bundle
 from voice_studio.clone import VoiceModel, clone_voice, describe_model, measure_voice
+from voice_studio.config import (
+    CONFIG_HELP,
+    CONFIG_KEYS,
+    Config,
+    ConfigError,
+    default_config_path,
+    effective_eval_history_path,
+    effective_lexicon_path,
+    effective_library_dir,
+    load_config,
+    save_config,
+)
 from voice_studio.dialogue import parse_dialogue_script, render_dialogue
 from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
@@ -36,24 +49,14 @@ from voice_studio.eval import (
 )
 from voice_studio.eval_history import (
     append_run,
-    default_history_path,
     find_regressions,
     format_history,
     load_runs,
     run_from_report,
     summarize_trend,
 )
-from voice_studio.lexicon import (
-    Lexicon,
-    default_lexicon_path,
-    load_lexicon,
-    save_lexicon,
-)
-from voice_studio.library import (
-    VoiceLibrary,
-    default_library_dir,
-    describe_entry,
-)
+from voice_studio.lexicon import Lexicon, load_lexicon, save_lexicon
+from voice_studio.library import VoiceLibrary, describe_entry
 from voice_studio.matrix import (
     DEFAULT_MATRIX_THRESHOLD,
     build_matrix_report,
@@ -65,8 +68,7 @@ from voice_studio.prosody import extract_prosody, speak_with_prosody
 from voice_studio.quality import assess_file
 from voice_studio.repl import run_repl
 from voice_studio.server import (
-    DEFAULT_HOST,
-    DEFAULT_PORT,
+    RATE_LIMIT_ENV_VAR,
     resolve_rate_limit,
     resolve_token,
     serve,
@@ -176,8 +178,9 @@ def build_parser() -> argparse.ArgumentParser:
     speak.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
     speak.add_argument(
         "--style",
-        default="neutral",
-        help="Speaking style: neutral, happy, excited, sad, angry or calm (default neutral).",
+        default=None,
+        help="Speaking style: neutral, happy, excited, sad, angry or calm "
+        "(default: the configured default_style, else neutral).",
     )
     speak.add_argument(
         "--ssml",
@@ -399,8 +402,17 @@ def build_parser() -> argparse.ArgumentParser:
     serve_cmd = subparsers.add_parser(
         "serve", help="Serve the studio as a JSON HTTP API (default 127.0.0.1:8000)."
     )
-    serve_cmd.add_argument("--host", default=DEFAULT_HOST, help="Bind host (default 127.0.0.1).")
-    serve_cmd.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port (default 8000).")
+    serve_cmd.add_argument(
+        "--host",
+        default=None,
+        help="Bind host (default: the configured host, else 127.0.0.1).",
+    )
+    serve_cmd.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="Port (default: the configured port, else 8000).",
+    )
     serve_cmd.add_argument(
         "--token",
         default=None,
@@ -411,14 +423,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--token-file",
         default=None,
         help="Read the API token from this file (first line, stripped) — "
-        "an alternative to --token that keeps the secret out of argv.",
+        "an alternative to --token that keeps the secret out of argv "
+        "(or the configured token_file).",
     )
     serve_cmd.add_argument(
         "--rate-limit",
         type=int,
         default=None,
         help="Cap /v1/* requests per minute per key (default 120, 0 disables; "
-        "or set VOICE_STUDIO_RATE_LIMIT). Over the budget the API answers 429.",
+        "or set VOICE_STUDIO_RATE_LIMIT, or the configured rate_limit). "
+        "Over the budget the API answers 429.",
     )
 
     batch_cmd = subparsers.add_parser(
@@ -439,7 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Run independent tasks concurrently on N threads (1..16; "
-        'overrides the job file\'s "workers" key, default 1).',
+        'overrides the configured workers and the job file\'s "workers" key).',
     )
     batch_cmd.add_argument("--report", help="Write a Markdown report of the run to this path.")
     batch_cmd.add_argument(
@@ -590,6 +604,23 @@ def build_parser() -> argparse.ArgumentParser:
         default="repl-out",
         help="Directory for spoken/cloned WAVs (default repl-out).",
     )
+    config_cmd = subparsers.add_parser(
+        "config",
+        help="Remember defaults (voice, style, paths, server) in ~/.voice-studio/config.json.",
+    )
+    config_sub = config_cmd.add_subparsers(dest="config_command")
+    config_sub.add_parser("list", help="Show every remembered default.")
+    config_sub.add_parser("path", help="Print the config file path.")
+    config_get = config_sub.add_parser("get", help="Show one remembered default.")
+    config_get.add_argument("key", help=f"One of: {', '.join(CONFIG_KEYS)}.")
+    config_set = config_sub.add_parser("set", help="Remember one default.")
+    config_set.add_argument("key", help=f"One of: {', '.join(CONFIG_KEYS)}.")
+    config_set.add_argument(
+        "value",
+        help="New value (integers for port/rate_limit/workers; 'none' clears an optional setting).",
+    )
+    config_unset = config_sub.add_parser("unset", help="Forget one remembered default.")
+    config_unset.add_argument("key", help=f"One of: {', '.join(CONFIG_KEYS)}.")
     return parser
 
 
@@ -730,6 +761,17 @@ def _profile_from_args(args: argparse.Namespace) -> SpeakerProfile | None:
         except (OSError, ValueError, KeyError) as exc:
             print(f"error: cannot load profile {args.profile!r}: {exc}", file=sys.stderr)
             return None
+    # Last resort: the configured default voice, so `speak` works with
+    # no profile file and no --voice once a default is remembered.
+    config = _load_config_or_none()
+    if config is None:
+        return None
+    if config.default_voice:
+        try:
+            return _library(args).get(config.default_voice).profile
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return None
     print("error: give a profile file or --voice <name>", file=sys.stderr)
     return None
 
@@ -781,6 +823,22 @@ def _speak(args: argparse.Namespace) -> int:
     lexicon = _load_lexicon_arg(args.lexicon)
     if args.lexicon is not None and lexicon is None:
         return 2
+    # Configured defaults apply only where a flag was omitted, so an
+    # explicit --style and --lexicon never consult the config file.
+    style = args.style
+    if style is None or (lexicon is None and args.lexicon is None):
+        config = _load_config_or_none()
+        if config is None:
+            return 2
+        if style is None:
+            style = config.default_style or "neutral"
+        # A configured lexicon applies when --lexicon is omitted; a
+        # missing default lexicon file is not an error (the `lexicon`
+        # command owns it).
+        if lexicon is None and args.lexicon is None and config.lexicon_path is not None:
+            lexicon = _load_lexicon_arg(config.lexicon_path)
+            if lexicon is None:
+                return 2
     if args.stream and args.effect:
         print(
             "error: --stream cannot be combined with --effect "
@@ -810,7 +868,7 @@ def _speak(args: argparse.Namespace) -> int:
                 normalised,
                 model,
                 seed=args.seed,
-                style=args.style,
+                style=style,
                 lexicon=lexicon,
             ):
                 parts.append(chunk.samples)
@@ -825,14 +883,14 @@ def _speak(args: argparse.Namespace) -> int:
             )
             text, n_words = normalised, len(normalised.split())
             duration_s = len(samples) / TARGET_SAMPLE_RATE
-            style_name, effect_names = parse_style(args.style).name, ()
+            style_name, effect_names = parse_style(style).name, ()
             ssml_flag = False
         else:
             result = speak(
                 args.text,
                 model,
                 seed=args.seed,
-                style=args.style,
+                style=style,
                 ssml=args.ssml,
                 lexicon=lexicon,
                 effects=effects,
@@ -944,7 +1002,10 @@ def _narrate(args: argparse.Namespace) -> int:
 
 
 def _lexicon_path(args: argparse.Namespace) -> str:
-    return args.path or str(default_lexicon_path())
+    config = _load_config_or_none()
+    if config is None:
+        raise SystemExit(2)
+    return args.path or str(effective_lexicon_path(config))
 
 
 def _load_lexicon_arg(path: str | None) -> Lexicon | None:
@@ -1196,7 +1257,10 @@ def _eval(args: argparse.Namespace) -> int:
             handle.write(format_report(report))
         print(f"Report written to {args.report}")
     if args.record:
-        history_path = args.history or default_history_path()
+        config = _load_config_or_none()
+        if config is None:
+            return 2
+        history_path = args.history or effective_eval_history_path(config)
         previous = load_runs(history_path)
         run = run_from_report(report, label=args.label)
         append_run(history_path, run)
@@ -1213,7 +1277,10 @@ def _eval(args: argparse.Namespace) -> int:
 
 
 def _eval_history(args: argparse.Namespace) -> int:
-    history_path = args.history or default_history_path()
+    config = _load_config_or_none()
+    if config is None:
+        return 2
+    history_path = args.history or effective_eval_history_path(config)
     try:
         runs = load_runs(history_path)
     except ValueError as exc:
@@ -1243,8 +1310,14 @@ def _batch(args: argparse.Namespace) -> int:
         status = "ok" if result.ok else result.status
         print(f"[{result.index}] {result.kind}: {status} — {result.summary or result.error}")
 
+    # --workers wins, then the config file, then the job file (None
+    # lets run_batch fall back to the job's own "workers" key).
+    config = _load_config_or_none()
+    if config is None:
+        return 2
+    requested = args.workers if args.workers is not None else config.workers
     try:
-        workers = validate_workers(args.workers) if args.workers is not None else None
+        workers = validate_workers(requested) if requested is not None else None
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -1262,13 +1335,17 @@ def _batch(args: argparse.Namespace) -> int:
 
 
 def _serve(args: argparse.Namespace) -> int:
+    config = _load_config_or_none()
+    if config is None:
+        return 2
+    token_file = args.token_file or config.token_file
     token = args.token
-    if args.token_file is not None:
+    if token_file is not None:
         if token is not None:
             print("error: --token and --token-file cannot be combined", file=sys.stderr)
             return 2
         try:
-            with open(args.token_file, encoding="utf-8") as handle:
+            with open(token_file, encoding="utf-8") as handle:
                 token = handle.readline().strip()
         except OSError as exc:
             print(f"error: cannot read --token-file: {exc}", file=sys.stderr)
@@ -1276,14 +1353,18 @@ def _serve(args: argparse.Namespace) -> int:
         if not token:
             print("error: --token-file is empty", file=sys.stderr)
             return 2
+    # Flag wins, then the environment, then the config file, then 120.
+    rate_limit_flag = args.rate_limit
+    if rate_limit_flag is None and RATE_LIMIT_ENV_VAR not in os.environ:
+        rate_limit_flag = config.rate_limit
     try:
-        rate_limit = resolve_rate_limit(args.rate_limit)
+        rate_limit = resolve_rate_limit(rate_limit_flag)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     serve(
-        host=args.host,
-        port=args.port,
+        host=args.host or config.host,
+        port=args.port if args.port is not None else config.port,
         library=_library(args),
         token=resolve_token(token),
         rate_limit=rate_limit,
@@ -1295,8 +1376,67 @@ def _repl(args: argparse.Namespace) -> int:
     return run_repl(_library(args), out_dir=args.out_dir)
 
 
+def _load_config_or_none() -> Config | None:
+    """Load the config file; on a broken file print the error, return None."""
+    try:
+        return load_config()
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return None
+
+
+def _config_cmd(args: argparse.Namespace) -> int:
+    if args.config_command is None:
+        print("usage: voice-studio config {list,get,set,unset,path} ...")
+        return 2
+    if args.config_command == "path":
+        print(str(default_config_path()))
+        return 0
+    if args.config_command == "list":
+        config = _load_config_or_none()
+        if config is None:
+            return 2
+        print(f"# {default_config_path()}")
+        for key in CONFIG_KEYS:
+            value = getattr(config, key)
+            shown = "(not set)" if value is None else str(value)
+            print(f"{key} = {shown}  # {CONFIG_HELP[key]}")
+        return 0
+    if args.config_command in ("get", "set", "unset"):
+        if args.key not in CONFIG_KEYS:
+            print(
+                f"error: unknown config key {args.key!r} (one of: {', '.join(CONFIG_KEYS)})",
+                file=sys.stderr,
+            )
+            return 2
+        config = _load_config_or_none()
+        if config is None:
+            return 2
+        if args.config_command == "get":
+            value = getattr(config, args.key)
+            print("(not set)" if value is None else str(value))
+            return 0
+        try:
+            config.set_value(args.key, "none" if args.config_command == "unset" else args.value)
+        except ConfigError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        save_config(config)
+        value = getattr(config, args.key)
+        if value is None:
+            print(f"{args.key} cleared")
+        else:
+            print(f"{args.key} = {value}")
+        return 0
+    print(f"error: unknown config command {args.config_command!r}", file=sys.stderr)
+    return 2
+
+
 def _library(args: argparse.Namespace) -> VoiceLibrary:
-    return VoiceLibrary(args.library or default_library_dir())
+    config = _load_config_or_none()
+    if config is None:
+        raise SystemExit(2)
+    return VoiceLibrary(args.library or effective_library_dir(config))
 
 
 def _library_cmd(args: argparse.Namespace) -> int:
@@ -1546,6 +1686,8 @@ def main(argv=None) -> int:
         return _bundle_cmd(args)
     if args.command == "repl":
         return _repl(args)
+    if args.command == "config":
+        return _config_cmd(args)
     if args.list_voices:
         library = _library(args)
         voices = library.list_voices()

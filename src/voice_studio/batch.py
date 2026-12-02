@@ -733,6 +733,58 @@ def _run_matrix(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskRe
     )
 
 
+def _run_quality(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    del library  # quality needs no voice, only the recording.
+    quality = assess_file(job.input_path(task.get("wav")))
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        lines = [
+            "# Reference Quality",
+            "",
+            f"Clip: `{task.get('wav')}`",
+            "",
+            f"Verdict: **{quality.verdict}** — {quality.describe()}",
+            "",
+        ]
+        if quality.issues:
+            lines.append("## Issues")
+            lines.append("")
+            lines.extend(f"- {issue}" for issue in quality.issues)
+            lines.append("")
+        if quality.recommendations:
+            lines.append("## Recommendations")
+            lines.append("")
+            lines.extend(f"- {tip}" for tip in quality.recommendations)
+            lines.append("")
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines))
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok" if quality.verdict != "poor" else "failed",
+        summary=(
+            f"quality of {task.get('wav')!r}: {quality.describe()} — "
+            f"{'usable as a reference' if quality.verdict != 'poor' else 'too poor to clone from'}"
+        ),
+        out=out_path,
+        measurements={
+            "verdict": quality.verdict,
+            "duration_s": round(quality.duration_s, 2),
+            "voiced_fraction": round(quality.voiced_fraction, 3),
+            "snr_db": quality.snr_db,
+            "clipping_fraction": round(quality.clipping_fraction, 4),
+            "n_issues": len(quality.issues),
+        },
+        error=(
+            ""
+            if quality.verdict != "poor"
+            else f"reference quality is poor: {quality.describe()}"
+        ),
+    )
+
+
 _RUNNERS = {
     "speak": _run_speak,
     "clone": _run_clone,
@@ -743,6 +795,7 @@ _RUNNERS = {
     "narrate": _run_narrate,
     "identify": _run_identify,
     "matrix": _run_matrix,
+    "quality": _run_quality,
 }
 
 

@@ -896,3 +896,28 @@ def test_load_job_file_quality_rejects_bad_fields(tmp_path, base_wav):
     ]:
         with pytest.raises((ValueError, TypeError)):
             load_job_file(_write_jobs(tmp_path, [bad]))
+
+
+def test_run_batch_quality_ok_and_report(tmp_path, library, base_wav):
+    path = _write_jobs(tmp_path, [{"type": "quality", "wav": base_wav, "out": "q.md"}])
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    item = result.results[0]
+    assert item.measurements["verdict"] in ("excellent", "good", "usable")
+    report = (tmp_path / "q.md").read_text(encoding="utf-8")
+    assert "# Reference Quality" in report
+    assert item.measurements["verdict"] in report
+
+
+def test_run_batch_quality_poor_fails(tmp_path, library, tmp_path_factory):
+    from voice_studio.audio import write_wav as _write_wav
+
+    import numpy as np
+
+    silent = tmp_path / "silent.wav"
+    _write_wav(str(silent), np.zeros(16000 * 3, dtype=np.float32), 16000)
+    path = _write_jobs(tmp_path, [{"type": "quality", "wav": str(silent)}])
+    result = run_batch(load_job_file(path), library)
+    assert result.results[0].status == "failed"
+    assert result.results[0].measurements["verdict"] == "poor"
+    assert "poor" in result.results[0].error

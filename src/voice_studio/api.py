@@ -64,6 +64,7 @@ import base64
 import binascii
 import hmac
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from voice_studio import __version__
@@ -86,9 +87,10 @@ from voice_studio.matrix import DEFAULT_MATRIX_THRESHOLD, build_matrix_report
 from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.prosody import speak_with_prosody
 from voice_studio.ratelimit import DEFAULT_RATE_LIMIT, RateLimiter
+from voice_studio.stream import iter_speech_chunks
 from voice_studio.style import parse_style
-from voice_studio.tts import speak
-from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
+from voice_studio.tts import normalize_text, speak
+from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, identify_samples, verify_samples
 from voice_studio.webui import WEBUI_HTML
 
 MAX_BODY_BYTES = 64 * 1024 * 1024
@@ -159,6 +161,13 @@ class Response:
     ``raw_body`` set instead sends those bytes verbatim with the
     given ``content_type`` — used by the Web UI page (HTML, not
     JSON), so the page is routable through the same pure handler.
+
+    A response with ``stream`` set instead sends its byte chunks one
+    at a time over chunked transfer encoding (see
+    :func:`voice_studio.server.encode_chunked`) — used by the
+    streaming speak endpoint, so the first chunk reaches the client
+    before the last sentence is rendered. ``payload`` and
+    ``raw_body`` are ignored when ``stream`` is set.
     """
 
     status: int
@@ -169,6 +178,11 @@ class Response:
     # ``Retry-After`` on a 429, so a limited client knows how long
     # to wait. The server adapter is responsible for writing them.
     headers: dict[str, str] = field(default_factory=dict)
+    # Byte chunks to stream with chunked transfer encoding. The
+    # generator is consumed by the server adapter, lazily — a slow
+    # renderer yields its next chunk only after the previous one
+    # has been written to the wire.
+    stream: Iterator[bytes] | None = None
 
 
 def _wav_field(data: dict, name: str) -> tuple:
@@ -327,6 +341,8 @@ class VoiceStudioApi:
             return self._clone(request.json_body())
         if method == "POST" and path == "/v1/speak":
             return self._speak(request.json_body())
+        if method == "POST" and path == "/v1/speak/stream":
+            return self._speak_stream(request.json_body())
         if method == "POST" and path == "/v1/dialogue":
             return self._dialogue(request.json_body())
         if method == "POST" and path == "/v1/narrate":
@@ -335,6 +351,8 @@ class VoiceStudioApi:
             return self._evaluate(request.json_body())
         if method == "POST" and path == "/v1/verify":
             return self._verify(request.json_body())
+        if method == "POST" and path == "/v1/identify":
+            return self._identify(request.json_body())
         raise ApiError(404, f"no route for {request.method} {request.path}")
 
     # --- library -----------------------------------------------------------
@@ -577,6 +595,90 @@ class VoiceStudioApi:
             },
         )
 
+    def _speak_stream(self, data: dict) -> Response:
+        """Stream speech as newline-delimited JSON over chunked encoding.
+
+        Each line is one event: ``{"event": "chunk", ...}`` per
+        sentence-sized chunk (base64 WAV, index, timings, similarity),
+        then a final ``{"event": "done", ...}`` with the totals. The
+        text is normalised up front, so an unspeakable request fails
+        with a 400 before any chunk is sent — the generator itself
+        must never raise mid-stream, or the client would see a
+        truncated body after a 200. SSML and effects are refused:
+        streaming renders plain text only, like
+        :func:`voice_studio.stream.iter_speech_chunks`.
+        """
+        profile = self._profile_from_body(data)
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ApiError(400, "field 'text' must be a non-empty string")
+        seed = data.get("seed", 0)
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ApiError(400, "field 'seed' must be an integer")
+        style_name = data.get("style", "neutral")
+        if not isinstance(style_name, str):
+            raise ApiError(400, "field 'style' must be a style name string")
+        try:
+            style = parse_style(style_name)
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
+        if data.get("ssml", False):
+            raise ApiError(400, "field 'ssml' is not supported while streaming")
+        if data.get("effects"):
+            raise ApiError(400, "field 'effects' is not supported while streaming")
+        lexicon = None
+        if "lexicon" in data and data["lexicon"] is not None:
+            raw_lexicon = data["lexicon"]
+            if not isinstance(raw_lexicon, dict):
+                raise ApiError(400, "field 'lexicon' must be an object of word -> spelling")
+            try:
+                lexicon = Lexicon(entries=raw_lexicon)
+            except (ValueError, TypeError) as exc:
+                raise ApiError(400, f"field 'lexicon' is invalid: {exc}") from exc
+        # Fail fast: normalise now so a bad request is a 400, not a
+        # truncated 200 mid-stream. Normalisation is idempotent, so
+        # the streaming renderer normalising again is harmless.
+        normalised = normalize_text(text, lexicon=lexicon)
+        model = VoiceModel.from_profile(profile)
+
+        def events() -> Iterator[bytes]:
+            n_chunks = 0
+            total_s = 0.0
+            for chunk in iter_speech_chunks(
+                normalised, model, seed=seed, style=style, lexicon=lexicon
+            ):
+                n_chunks += 1
+                total_s += chunk.duration_s
+                yield (
+                    json.dumps(
+                        {
+                            "event": "chunk",
+                            "index": chunk.index,
+                            "text": chunk.text,
+                            "wav_base64": _wav_base64(chunk.samples, TARGET_SAMPLE_RATE),
+                            "sample_rate": TARGET_SAMPLE_RATE,
+                            "duration_s": round(chunk.duration_s, 3),
+                            "start_s": round(chunk.start_s, 3),
+                            "mean_f0": round(chunk.mean_f0, 1),
+                            "similarity": round(chunk.similarity, 3),
+                        }
+                    ).encode("utf-8")
+                    + b"\n"
+                )
+            yield (
+                json.dumps(
+                    {
+                        "event": "done",
+                        "chunks": n_chunks,
+                        "duration_s": round(total_s, 3),
+                        "voice": describe_model(model),
+                    }
+                ).encode("utf-8")
+                + b"\n"
+            )
+
+        return Response(200, stream=events(), content_type="application/x-ndjson")
+
     def _dialogue(self, data: dict) -> Response:
         script = data.get("script")
         if not isinstance(script, str) or not script.strip():
@@ -694,6 +796,50 @@ class VoiceStudioApi:
                 "accepted": result.accepted,
                 "margin": result.margin,
                 "voice": profile.name,
+                "summary": result.describe(),
+            },
+        )
+
+    def _identify(self, data: dict) -> Response:
+        """Rank an uploaded clip against every library voice.
+
+        Verification asks "is this Alice?"; identification asks "who
+        is this?" — the same embedding, scored against the whole
+        library instead of one claimed voice. ``identified`` is true
+        when the closest voice clears ``threshold`` (default 0.85);
+        ``top_n`` (default 3) caps the ranking.
+        """
+        samples, sample_rate = _wav_field(data, "wav_base64")
+        threshold = data.get("threshold", DEFAULT_VERIFY_THRESHOLD)
+        if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
+            raise ApiError(400, "field 'threshold' must be a number")
+        if not 0.0 <= threshold <= 1.0:
+            raise ApiError(400, "field 'threshold' must be in [0, 1]")
+        top_n = data.get("top_n", 3)
+        if not isinstance(top_n, int) or isinstance(top_n, bool) or top_n < 1:
+            raise ApiError(400, "field 'top_n' must be a positive integer")
+        profiles = [entry.profile for entry in self.library.list_voices()]
+        result = identify_samples(
+            _at_16k(samples, sample_rate),
+            TARGET_SAMPLE_RATE,
+            profiles,
+            threshold=float(threshold),
+            top_n=top_n,
+        )
+        return Response(
+            200,
+            {
+                "identified": result.identified,
+                "threshold": result.threshold,
+                "best": (
+                    {"voice": result.best[0], "similarity": round(result.best[1], 3)}
+                    if result.best
+                    else None
+                ),
+                "ranked": [
+                    {"voice": name, "similarity": round(similarity, 3)}
+                    for name, similarity in result.ranked
+                ],
                 "summary": result.describe(),
             },
         )

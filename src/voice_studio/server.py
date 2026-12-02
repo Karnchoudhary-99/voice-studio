@@ -65,6 +65,25 @@ def resolve_rate_limit(flag: int | None = None) -> int:
     return value
 
 
+def encode_chunked(chunks) -> bytes:
+    """Frame byte chunks as one chunked-transfer-encoding body.
+
+    Pure (no sockets), so the framing is unit-testable: each chunk
+    becomes ``<hex size> CRLF <data> CRLF`` and the body ends with
+    the zero-length terminator ``0 CRLF CRLF``. Empty chunks are
+    skipped — a zero-length frame would end the body early.
+    """
+    out = bytearray()
+    for chunk in chunks:
+        if not chunk:
+            continue
+        out += f"{len(chunk):x}\r\n".encode("ascii")
+        out += chunk
+        out += b"\r\n"
+    out += b"0\r\n\r\n"
+    return bytes(out)
+
+
 class _ApiRequestHandler(BaseHTTPRequestHandler):
     """Translate HTTP requests into :class:`Request` objects."""
 
@@ -103,7 +122,14 @@ class _ApiRequestHandler(BaseHTTPRequestHandler):
             client=self.client_address[0],
         )
         response = self.server.api.handle(request)  # type: ignore[attr-defined]
-        if response.raw_body is not None:
+        if response.stream is not None:
+            self._send_stream(
+                response.status,
+                response.stream,
+                response.content_type,
+                response.headers,
+            )
+        elif response.raw_body is not None:
             self._send(
                 response.status,
                 response.raw_body,
@@ -112,6 +138,37 @@ class _ApiRequestHandler(BaseHTTPRequestHandler):
             )
         else:
             self._send_json(response.status, response.payload, response.headers)
+
+    def _send_stream(
+        self,
+        status: int,
+        chunks,
+        content_type: str,
+        headers: dict | None = None,
+    ) -> None:
+        """Send a streaming response with chunked transfer encoding.
+
+        Each chunk is framed and flushed as it arrives, so the client
+        receives the first piece before the generator produces the
+        last — that is the whole point of a streaming endpoint. The
+        generator is consumed lazily: rendering happens between
+        writes, not before the response starts.
+        """
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        for chunk in chunks:
+            if not chunk:
+                continue
+            self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii"))
+            self.wfile.write(chunk)
+            self.wfile.write(b"\r\n")
+            self.wfile.flush()
+        self.wfile.write(b"0\r\n\r\n")
+        self.wfile.flush()
 
     def _send(
         self,

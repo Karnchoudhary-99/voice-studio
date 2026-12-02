@@ -42,6 +42,7 @@ reference recording, then speak any text in that voice.
 - [x] Streaming synthesis (sentence-sized chunks rendered one at a time — `iter_speech_chunks` / `speak_streamed`, `voice-studio speak --stream`)
 - [x] Voice similarity matrix (every voice compared against every other — `voice-studio matrix`, `GET /v1/voices/matrix`; nearest neighbours + duplicate clusters)
 - [x] Text normalisation expansion (amounts, dates, times, ordinals, years, grouped numbers, abbreviations spoken as words — `voice_studio.normalize`; bare numbers keep the per-digit reading)
+- [x] Persistent configuration (remembered defaults in `~/.voice-studio/config.json` — `voice-studio config list/get/set/unset/path`; default voice/style/lexicon for `speak`, library/lexicon/history paths, `serve` host/port/token-file/rate-limit, `batch` workers)
 
 ## Design
 
@@ -1068,6 +1069,46 @@ API client, not a second implementation.
 python examples/webui_demo.py
 ```
 
+## Configuration
+
+The studio remembers its defaults in `~/.voice-studio/config.json`
+(a plain JSON file you can read and edit by hand, or point elsewhere
+with `VOICE_STUDIO_CONFIG`). Only the keys you actually set are
+stored; everything else falls back to the built-in defaults.
+
+```bash
+# Remember a default voice and style, then speak with no flags at all.
+voice-studio config set default_voice alice
+voice-studio config set default_style happy
+voice-studio speak "Hello world" --out hello.wav
+
+# Show everything remembered, one value, or the file's path.
+voice-studio config list
+voice-studio config get port
+voice-studio config path
+
+# Forget one default (or `config set <key> none`).
+voice-studio config unset default_style
+```
+
+| Key | What it remembers |
+| --- | --- |
+| `default_voice` | Voice `speak` / `clone` use when no profile file or `--voice` is given |
+| `default_style` | Style `speak` uses when `--style` is omitted |
+| `library_dir` | Where the voice library lives |
+| `lexicon_path` | Lexicon `speak` applies when `--lexicon` is omitted |
+| `eval_history_path` | Where `eval --record` appends gold-set runs |
+| `host` / `port` | What `serve` binds to (defaults `127.0.0.1` / `8000`) |
+| `rate_limit` | Requests/minute per key for `serve` (empty = server default 120) |
+| `token_file` | File holding the API token `serve` requires |
+| `workers` | Threads `batch` runs tasks on when `--workers` is omitted (empty = the job file's `workers`, else 1) |
+
+Precedence is always: explicit flag > environment variable >
+config file > built-in default. The token itself is never stored in
+the config file — only the `token_file` path; keep the secret in the
+file, out of shell history. A malformed config file fails loudly
+(`error: ...`, exit 2) instead of being silently ignored.
+
 ## Documentation
 
 - `docs/architecture.md` — module map, data flows and design
@@ -1076,7 +1117,7 @@ python examples/webui_demo.py
   each feature.
 - `docs/*-baseline.md` — one measured baseline per feature
   (styles, prosody, SSML, lexicon, effects, dialogue, narration,
-  verification, quality, evaluation, morphing).
+  verification, quality, evaluation, morphing, config).
 - Packaging: `pip install -e .` from a checkout, or `pip install`
   from the wheel / source distribution. The sdist ships the
   changelog, the `docs/` guides and baselines and the runnable

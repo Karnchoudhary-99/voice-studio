@@ -158,6 +158,18 @@ by feature rather than by day.
   dependencies.
 - Architecture guide (`docs/architecture.md`): module map, data
   flows and design decisions for reviewers.
+- Persistent configuration (`src/voice_studio/config.py` —
+  `voice-studio config list/get/set/unset/path`, file at
+  `~/.voice-studio/config.json` or `VOICE_STUDIO_CONFIG`): remembers
+  the default voice/style/lexicon for `speak` (and the default voice
+  for `clone`), the library/lexicon/history paths, and `serve`
+  host/port/token-file/rate-limit plus `batch` workers. Precedence
+  is always flag > environment > config > built-in; the token itself
+  is never stored, only the `token_file` path. A malformed file
+  fails loudly (exit 2) instead of being silently ignored. A real
+  bug found by tests: `config set` on an integer key reported "must
+  be an integer" instead of "cannot be cleared" for `none` — fixed,
+  with a regression test.
 - Packaging: the source distribution now ships the changelog,
   the `docs/` guides and baselines and the `examples/` demos
   (via `MANIFEST.in`), and CI builds and inspects the sdist

@@ -23,6 +23,16 @@ from voice_studio.batch import (
 )
 from voice_studio.bundle import BundleError, export_bundle, import_bundle
 from voice_studio.clone import VoiceModel, clone_voice, describe_model, measure_voice
+from voice_studio.config import (
+    CONFIG_HELP,
+    CONFIG_KEYS,
+    Config,
+    ConfigError,
+    default_config_path,
+    effective_library_dir,
+    load_config,
+    save_config,
+)
 from voice_studio.dialogue import parse_dialogue_script, render_dialogue
 from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
@@ -49,11 +59,7 @@ from voice_studio.lexicon import (
     load_lexicon,
     save_lexicon,
 )
-from voice_studio.library import (
-    VoiceLibrary,
-    default_library_dir,
-    describe_entry,
-)
+from voice_studio.library import VoiceLibrary, describe_entry
 from voice_studio.matrix import (
     DEFAULT_MATRIX_THRESHOLD,
     build_matrix_report,
@@ -590,6 +596,23 @@ def build_parser() -> argparse.ArgumentParser:
         default="repl-out",
         help="Directory for spoken/cloned WAVs (default repl-out).",
     )
+    config_cmd = subparsers.add_parser(
+        "config",
+        help="Remember defaults (voice, style, paths, server) in ~/.voice-studio/config.json.",
+    )
+    config_sub = config_cmd.add_subparsers(dest="config_command")
+    config_sub.add_parser("list", help="Show every remembered default.")
+    config_sub.add_parser("path", help="Print the config file path.")
+    config_get = config_sub.add_parser("get", help="Show one remembered default.")
+    config_get.add_argument("key", help=f"One of: {', '.join(CONFIG_KEYS)}.")
+    config_set = config_sub.add_parser("set", help="Remember one default.")
+    config_set.add_argument("key", help=f"One of: {', '.join(CONFIG_KEYS)}.")
+    config_set.add_argument(
+        "value",
+        help="New value (integers for port/rate_limit/workers; 'none' clears an optional setting).",
+    )
+    config_unset = config_sub.add_parser("unset", help="Forget one remembered default.")
+    config_unset.add_argument("key", help=f"One of: {', '.join(CONFIG_KEYS)}.")
     return parser
 
 
@@ -1295,8 +1318,67 @@ def _repl(args: argparse.Namespace) -> int:
     return run_repl(_library(args), out_dir=args.out_dir)
 
 
+def _load_config_or_none() -> Config | None:
+    """Load the config file; on a broken file print the error, return None."""
+    try:
+        return load_config()
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return None
+
+
+def _config_cmd(args: argparse.Namespace) -> int:
+    if args.config_command is None:
+        print("usage: voice-studio config {list,get,set,unset,path} ...")
+        return 2
+    if args.config_command == "path":
+        print(str(default_config_path()))
+        return 0
+    if args.config_command == "list":
+        config = _load_config_or_none()
+        if config is None:
+            return 2
+        print(f"# {default_config_path()}")
+        for key in CONFIG_KEYS:
+            value = getattr(config, key)
+            shown = "(not set)" if value is None else str(value)
+            print(f"{key} = {shown}  # {CONFIG_HELP[key]}")
+        return 0
+    if args.config_command in ("get", "set", "unset"):
+        if args.key not in CONFIG_KEYS:
+            print(
+                f"error: unknown config key {args.key!r} (one of: {', '.join(CONFIG_KEYS)})",
+                file=sys.stderr,
+            )
+            return 2
+        config = _load_config_or_none()
+        if config is None:
+            return 2
+        if args.config_command == "get":
+            value = getattr(config, args.key)
+            print("(not set)" if value is None else str(value))
+            return 0
+        try:
+            config.set_value(args.key, "none" if args.config_command == "unset" else args.value)
+        except ConfigError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        save_config(config)
+        value = getattr(config, args.key)
+        if value is None:
+            print(f"{args.key} cleared")
+        else:
+            print(f"{args.key} = {value}")
+        return 0
+    print(f"error: unknown config command {args.config_command!r}", file=sys.stderr)
+    return 2
+
+
 def _library(args: argparse.Namespace) -> VoiceLibrary:
-    return VoiceLibrary(args.library or default_library_dir())
+    config = _load_config_or_none()
+    if config is None:
+        raise SystemExit(2)
+    return VoiceLibrary(args.library or effective_library_dir(config))
 
 
 def _library_cmd(args: argparse.Namespace) -> int:
@@ -1546,6 +1628,8 @@ def main(argv=None) -> int:
         return _bundle_cmd(args)
     if args.command == "repl":
         return _repl(args)
+    if args.command == "config":
+        return _config_cmd(args)
     if args.list_voices:
         library = _library(args)
         voices = library.list_voices()

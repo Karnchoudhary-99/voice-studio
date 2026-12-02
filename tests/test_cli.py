@@ -297,11 +297,12 @@ def test_cli_serve_wires_host_port_and_library(monkeypatch, tmp_path):
 
     seen = {}
 
-    def fake_serve(host, port, library, token=None):
+    def fake_serve(host, port, library, token=None, rate_limit=120):
         seen["host"] = host
         seen["port"] = port
         seen["library_path"] = str(library.path)
         seen["token"] = token
+        seen["rate_limit"] = rate_limit
 
     monkeypatch.setattr("voice_studio.cli.serve", fake_serve)
     assert main(["--library", str(tmp_path / "lib"), "serve", "--port", "8123"]) == 0
@@ -310,7 +311,17 @@ def test_cli_serve_wires_host_port_and_library(monkeypatch, tmp_path):
         "port": 8123,
         "library_path": str(tmp_path / "lib"),
         "token": None,
+        "rate_limit": 120,
     }
+
+    # --rate-limit is passed through to the server (0 disables it).
+    assert main(["--library", str(tmp_path / "lib"), "serve", "--rate-limit", "5"]) == 0
+    assert seen["rate_limit"] == 5
+    assert main(["--library", str(tmp_path / "lib"), "serve", "--rate-limit", "0"]) == 0
+    assert seen["rate_limit"] == 0
+
+    # A bad --rate-limit value is a usage error, not a server start.
+    assert main(["--library", str(tmp_path / "lib"), "serve", "--rate-limit", "-1"]) == 2
 
     # --token is passed through to the server.
     assert main(["--library", str(tmp_path / "lib"), "serve", "--token", "s3cret"]) == 0
@@ -332,6 +343,12 @@ def test_cli_serve_wires_host_port_and_library(monkeypatch, tmp_path):
         == 0
     )
     assert seen["token"] == "file-token"
+
+    # A bad VOICE_STUDIO_RATE_LIMIT in the environment is a usage
+    # error too (kept last: the env var stays set for the rest of
+    # this test, and would break the --token calls above).
+    monkeypatch.setenv("VOICE_STUDIO_RATE_LIMIT", "many")
+    assert main(["--library", str(tmp_path / "lib"), "serve"]) == 2
 
 
 def _profile_json(tmp_path, spec, seed, name):

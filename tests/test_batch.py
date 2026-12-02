@@ -751,3 +751,34 @@ def test_cli_batch_workers_flag_rejects_zero(tmp_path, capsys):
     path = _write_jobs(tmp_path, _four_speak_jobs(), out_dir="out")
     assert main(["batch", path, "--workers", "0"]) == 2
     assert "workers" in capsys.readouterr().err
+
+
+# --- Identify / matrix / quality tasks -------------------------------------
+
+
+def test_load_job_file_identify_ok(tmp_path, base_wav):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "identify", "wav": base_wav, "threshold": 0.9, "top_n": 2, "out": "id.md"}],
+        out_dir="out",
+    )
+    job = load_job_file(path)
+    assert job.tasks[0].kind == "identify"
+    assert job.tasks[0].get("threshold") == 0.9
+    assert job.tasks[0].get("top_n") == 2
+
+
+def test_load_job_file_identify_rejects_bad_fields(tmp_path, base_wav):
+    for bad in [
+        {"type": "identify"},  # missing wav
+        {"type": "identify", "wav": 42},
+        {"type": "identify", "wav": base_wav, "threshold": "high"},
+        {"type": "identify", "wav": base_wav, "threshold": 1.5},
+        {"type": "identify", "wav": base_wav, "threshold": -0.1},
+        {"type": "identify", "wav": base_wav, "top_n": 0},
+        {"type": "identify", "wav": base_wav, "top_n": "three"},
+        {"type": "identify", "wav": base_wav, "top_n": True},
+        {"type": "identify", "wav": base_wav, "out": 7},
+    ]:
+        with pytest.raises((ValueError, TypeError)):
+            load_job_file(_write_jobs(tmp_path, [bad]))

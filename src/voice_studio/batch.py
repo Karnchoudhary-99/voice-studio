@@ -31,6 +31,21 @@ Task types:
 - ``verify`` — accept or reject a WAV against a claimed voice; a
   rejected clip fails the task (like a failed evaluation), and
   ``out`` writes a one-line Markdown verdict when given.
+- ``identify`` — rank a WAV against every voice in the library and
+  report the closest matches. Optional ``"threshold"`` (default
+  0.85): the task fails when no voice clears it, so an unknown
+  speaker stops the batch the same way a rejected verification
+  does. Optional ``"top_n"`` (default 3) caps the ranking, and
+  ``"out"`` writes the ranking as Markdown when given.
+- ``matrix`` — compare every library voice against every other and
+  write the similarity matrix. ``"out"`` writes the Markdown table,
+  ``"json_out"`` the machine-readable JSON; optional ``"threshold"``
+  (default 0.95) sets the duplicate-cluster bar.
+- ``quality`` — score a reference recording before cloning it
+  (verdict, measurements, issues, tips). The task fails when the
+  verdict is ``"poor"`` — a bad reference should stop the batch
+  before a clone is built from it. ``"out"`` writes the assessment
+  as Markdown when given.
 - ``dialogue`` — render a scripted conversation (``"script"`` inline,
   or ``"script_file"`` relative to the job file) in the library's
   voices; writes a WAV. Optional ``"gap_s"`` / ``"crossfade_ms"`` /
@@ -70,9 +85,15 @@ from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_file
 from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary
+from voice_studio.matrix import build_matrix_report, format_matrix_report
 from voice_studio.narration import parse_narration_document, render_narration, to_srt
+from voice_studio.quality import assess_file
 from voice_studio.tts import speak
-from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_file
+from voice_studio.verify import (
+    DEFAULT_VERIFY_THRESHOLD,
+    identify_file,
+    verify_file,
+)
 
 JOB_FORMAT_VERSION = 1
 
@@ -96,7 +117,18 @@ def validate_workers(value: object) -> int:
     return value
 
 
-TASK_TYPES = ("speak", "clone", "analyze", "evaluate", "verify", "dialogue", "narrate")
+TASK_TYPES = (
+    "speak",
+    "clone",
+    "analyze",
+    "evaluate",
+    "verify",
+    "dialogue",
+    "narrate",
+    "identify",
+    "matrix",
+    "quality",
+)
 
 # Required fields per task type, beyond "type" itself.
 _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -107,6 +139,9 @@ _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "verify": ("wav",),
     "dialogue": ("out",),
     "narrate": ("out",),
+    "identify": ("wav",),
+    "matrix": (),
+    "quality": ("wav",),
 }
 
 
@@ -180,6 +215,19 @@ def _validate_task(raw: object, index: int) -> BatchTask:
             raise ValueError(f"job {index} (speak): 'effects' is invalid: {exc}") from exc
     if kind == "analyze" and not isinstance(raw["wav"], (str, list)):
         raise ValueError(f"job {index} (analyze): 'wav' must be a path or a list of paths")
+    if kind == "identify":
+        if not isinstance(raw["wav"], str):
+            raise ValueError(f"job {index} (identify): 'wav' must be a path")
+        if "threshold" in raw and not isinstance(raw["threshold"], (int, float)):
+            raise ValueError(f"job {index} (identify): 'threshold' must be a number")
+        if "threshold" in raw and not 0.0 <= raw["threshold"] <= 1.0:
+            raise ValueError(f"job {index} (identify): 'threshold' must be in [0, 1]")
+        if "top_n" in raw and (not isinstance(raw["top_n"], int) or isinstance(raw["top_n"], bool)):
+            raise ValueError(f"job {index} (identify): 'top_n' must be an integer")
+        if "top_n" in raw and raw["top_n"] < 1:
+            raise ValueError(f"job {index} (identify): 'top_n' must be at least 1")
+        if "out" in raw and not isinstance(raw["out"], str):
+            raise ValueError(f"job {index} (identify): 'out' must be a path")
     if kind == "dialogue":
         has_script = isinstance(raw.get("script"), str)
         has_file = isinstance(raw.get("script_file"), str)

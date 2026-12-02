@@ -2,7 +2,7 @@
 
 import pytest
 
-from voice_studio.normalize import expand_spoken_forms, spell_cardinal
+from voice_studio.normalize import expand_spoken_forms, spell_cardinal, spell_ordinal
 
 
 class TestSpellCardinal:
@@ -42,6 +42,42 @@ class TestSpellCardinal:
             spell_cardinal(True)
 
 
+class TestSpellOrdinal:
+    def test_irregulars(self):
+        assert spell_ordinal(1) == "first"
+        assert spell_ordinal(2) == "second"
+        assert spell_ordinal(3) == "third"
+        assert spell_ordinal(5) == "fifth"
+        assert spell_ordinal(8) == "eighth"
+        assert spell_ordinal(9) == "ninth"
+        assert spell_ordinal(12) == "twelfth"
+
+    def test_regulars(self):
+        assert spell_ordinal(4) == "fourth"
+        assert spell_ordinal(6) == "sixth"
+        assert spell_ordinal(7) == "seventh"
+        assert spell_ordinal(10) == "tenth"
+        assert spell_ordinal(11) == "eleventh"
+        assert spell_ordinal(13) == "thirteenth"
+
+    def test_compound(self):
+        assert spell_ordinal(20) == "twentieth"
+        assert spell_ordinal(21) == "twenty first"
+        assert spell_ordinal(30) == "thirtieth"
+        assert spell_ordinal(42) == "forty second"
+        assert spell_ordinal(100) == "one hundredth"
+        assert spell_ordinal(123) == "one hundred twenty third"
+        assert spell_ordinal(1000) == "one thousandth"
+
+    def test_rejects_bad_input(self):
+        with pytest.raises(ValueError):
+            spell_ordinal(0)
+        with pytest.raises(ValueError):
+            spell_ordinal(1_000_000)
+        with pytest.raises(TypeError):
+            spell_ordinal("3rd")
+
+
 class TestExpandSpokenForms:
     def test_plain_text_unchanged(self):
         assert expand_spoken_forms("hello world") == "hello world"
@@ -73,3 +109,26 @@ class TestExpandSpokenForms:
 
     def test_currency_mid_sentence(self):
         assert expand_spoken_forms("pay $10 now") == "pay ten dollars now"
+
+    def test_dates_month_first(self):
+        assert expand_spoken_forms("on dec 3, 2026") == "on december third twenty twenty six"
+        assert expand_spoken_forms("on december 3rd 2026") == "on december third twenty twenty six"
+        assert expand_spoken_forms("jan 1, 2000") == "january first two thousand"
+        assert expand_spoken_forms("on sept. 21, 1900") == "on september twenty first nineteen hundred"
+
+    def test_dates_day_first(self):
+        assert expand_spoken_forms("on 3 dec 2026") == "on december third twenty twenty six"
+        assert expand_spoken_forms("the 3rd of december 2026") == (
+            "the december third twenty twenty six"
+        )
+        assert expand_spoken_forms("21 june 1926") == "june twenty first nineteen twenty six"
+
+    def test_dates_iso(self):
+        assert expand_spoken_forms("on 2026-12-02") == "on december second twenty twenty six"
+        assert expand_spoken_forms("on 2005-01-15") == "on january fifteenth two thousand five"
+
+    def test_dates_invalid_left_alone(self):
+        # Day 45 does not exist; the text is left for the digit pass.
+        assert expand_spoken_forms("dec 45, 2026") == "dec 45, 2026"
+        # Numeric slash dates are ambiguous (US vs UK), so untouched.
+        assert expand_spoken_forms("on 12/02/2026") == "on 12/02/2026"

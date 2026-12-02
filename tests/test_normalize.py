@@ -128,8 +128,9 @@ class TestExpandSpokenForms:
         assert expand_spoken_forms("on 2005-01-15") == "on january fifteenth two thousand five"
 
     def test_dates_invalid_left_alone(self):
-        # Day 45 does not exist; the text is left for the digit pass.
-        assert expand_spoken_forms("dec 45, 2026") == "dec 45, 2026"
+        # Day 45 does not exist, so the date stays digits — but the
+        # year is still a year and reads as one.
+        assert expand_spoken_forms("dec 45, 2026") == "dec 45, twenty twenty six"
         # Numeric slash dates are ambiguous (US vs UK), so untouched.
         assert expand_spoken_forms("on 12/02/2026") == "on 12/02/2026"
 
@@ -152,3 +153,21 @@ class TestExpandSpokenForms:
         assert expand_spoken_forms("21st century") == "twenty first century"
         assert expand_spoken_forms("the 100th episode") == "the one hundredth episode"
         assert expand_spoken_forms("ranked 42nd") == "ranked forty second"
+
+    def test_years(self):
+        assert expand_spoken_forms("in 2026") == "in twenty twenty six"
+        assert expand_spoken_forms("in 1999") == "in nineteen ninety nine"
+        assert expand_spoken_forms("in 2000") == "in two thousand"
+        assert expand_spoken_forms("in 1900") == "in nineteen hundred"
+        assert expand_spoken_forms("in 2010") == "in twenty ten"
+        assert expand_spoken_forms("in 1066") == "in ten sixty six"
+
+    def test_grouped_numbers(self):
+        assert expand_spoken_forms("1,234 people") == "one thousand two hundred thirty four people"
+        assert expand_spoken_forms("worth 10,000") == "worth ten thousand"
+        assert expand_spoken_forms("1,000,000 views") == "1,000,000 views"  # over the cap
+
+    def test_bare_numbers_left_for_digit_pass(self):
+        # Plain small numbers keep the historic per-digit reading.
+        assert expand_spoken_forms("call 42") == "call 42"
+        assert expand_spoken_forms("room 101") == "room 101"

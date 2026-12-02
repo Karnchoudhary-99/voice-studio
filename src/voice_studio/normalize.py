@@ -213,6 +213,29 @@ def _expand_ordinal(match: re.Match) -> str:
     return spell_ordinal(n)
 
 
+# Comma-grouped numbers: "1,234" -> "one thousand two hundred thirty
+# four". A bare four-digit number in the year range reads as a year
+# ("2026" -> "twenty twenty six") — prose almost always means a year
+# there, and a code like "room 2026" still reads naturally. Other bare
+# numbers are left for the per-digit pass in normalize_text, which
+# keeps the historic "42" -> "four two" behaviour for codes. The year
+# regex refuses a year preceded by "/" so a slash date ("12/02/2026")
+# is never half-expanded — its ambiguity is documented, not guessed at.
+_GROUPED_NUMBER_RE = re.compile(r"\b\d{1,3}(?:,\d{3})+\b")
+_YEAR_RE = re.compile(r"(?<![/\d])\b(1\d{3}|2\d{3})\b")
+
+
+def _expand_grouped_number(match: re.Match) -> str:
+    n = int(match.group(0).replace(",", ""))
+    if n > MAX_CARDINAL:
+        return match.group(0)
+    return spell_cardinal(n)
+
+
+def _expand_year(match: re.Match) -> str:
+    return _spell_year(int(match.group(1)))
+
+
 def _expand_currency(match: re.Match) -> str:
     symbol, whole_raw, cents_raw = match.group(1), match.group(2), match.group(3)
     whole = int(whole_raw.replace(",", ""))
@@ -293,4 +316,6 @@ def expand_spoken_forms(text: str) -> str:
     text = _DAY_FIRST_RE.sub(_expand_day_first, text)
     text = _TIME_RE.sub(_expand_time, text)
     text = _ORDINAL_RE.sub(_expand_ordinal, text)
+    text = _GROUPED_NUMBER_RE.sub(_expand_grouped_number, text)
+    text = _YEAR_RE.sub(_expand_year, text)
     return text

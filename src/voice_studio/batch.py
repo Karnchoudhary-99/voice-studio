@@ -658,11 +658,18 @@ def _run_identify(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> Task
             f"at {similarity:.3f} — "
             f"{'identified' if result.identified else 'below threshold'}"
         )
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(f"# Identification\n\nClip: `{task.get('wav')}`\n\n{result.describe()}\n")
     return TaskResult(
         index=task.index,
         kind=task.kind,
         status="ok" if result.identified else "failed",
         summary=summary,
+        out=out_path,
         measurements={
             "best": result.best[0] if result.best else None,
             "similarity": round(result.best[1], 3) if result.best else None,

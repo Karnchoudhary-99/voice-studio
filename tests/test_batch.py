@@ -820,3 +820,16 @@ def test_run_batch_identify_empty_library(tmp_path, base_wav):
     result = run_batch(load_job_file(path), empty)
     assert result.results[0].status == "failed"
     assert "empty" in result.results[0].summary
+
+
+def test_run_batch_identify_writes_report(tmp_path, library, base_wav):
+    path = _write_jobs(
+        tmp_path, [{"type": "identify", "wav": base_wav, "out": "id.md"}], out_dir="out"
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    report = (tmp_path / "out" / "id.md").read_text(encoding="utf-8")
+    assert "# Identification" in report
+    assert "Alice" in report
+    assert "Identified as 'Alice'" in report
+    assert result.results[0].out == str(tmp_path / "out" / "id.md")

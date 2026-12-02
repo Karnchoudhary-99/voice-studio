@@ -641,6 +641,39 @@ def _run_narrate(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskR
     )
 
 
+def _run_identify(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    profiles = [entry.profile for entry in library.list_voices()]
+    result = identify_file(
+        job.input_path(task.get("wav")),
+        profiles,
+        threshold=float(task.get("threshold", DEFAULT_VERIFY_THRESHOLD)),
+        top_n=int(task.get("top_n", 3)),
+    )
+    if result.best is None:
+        summary = f"identified {task.get('wav')!r}: library is empty"
+    else:
+        name, similarity = result.best
+        summary = (
+            f"identified {task.get('wav')!r}: closest {name!r} "
+            f"at {similarity:.3f} — "
+            f"{'identified' if result.identified else 'below threshold'}"
+        )
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok" if result.identified else "failed",
+        summary=summary,
+        measurements={
+            "best": result.best[0] if result.best else None,
+            "similarity": round(result.best[1], 3) if result.best else None,
+            "threshold": round(result.threshold, 3),
+            "identified": result.identified,
+            "ranked": [[name, round(similarity, 3)] for name, similarity in result.ranked],
+        },
+        error="" if result.identified else f"no voice clears the {result.threshold:.2f} threshold",
+    )
+
+
 _RUNNERS = {
     "speak": _run_speak,
     "clone": _run_clone,
@@ -649,6 +682,7 @@ _RUNNERS = {
     "verify": _run_verify,
     "dialogue": _run_dialogue,
     "narrate": _run_narrate,
+    "identify": _run_identify,
 }
 
 

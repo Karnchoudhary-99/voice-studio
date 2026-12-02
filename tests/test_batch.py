@@ -782,3 +782,41 @@ def test_load_job_file_identify_rejects_bad_fields(tmp_path, base_wav):
     ]:
         with pytest.raises((ValueError, TypeError)):
             load_job_file(_write_jobs(tmp_path, [bad]))
+
+
+def test_run_batch_identify_ok(tmp_path, library, base_wav):
+    # base_wav is speaker A, so Alice must win.
+    path = _write_jobs(tmp_path, [{"type": "identify", "wav": base_wav}], out_dir="out")
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    item = result.results[0]
+    assert item.measurements["best"] == "Alice"
+    assert item.measurements["identified"] is True
+    assert item.measurements["similarity"] > 0.9
+    assert [name for name, _ in item.measurements["ranked"]] == ["Alice", "Bob"]
+
+
+def test_run_batch_identify_fails_below_threshold(tmp_path, library, base_wav):
+    path = _write_jobs(
+        tmp_path, [{"type": "identify", "wav": base_wav, "threshold": 0.999}], out_dir="out"
+    )
+    result = run_batch(load_job_file(path), library)
+    assert not result.passed
+    assert result.results[0].status == "failed"
+    assert "threshold" in result.results[0].error
+
+
+def test_run_batch_identify_top_n_caps_ranking(tmp_path, library, base_wav):
+    path = _write_jobs(
+        tmp_path, [{"type": "identify", "wav": base_wav, "top_n": 1}], out_dir="out"
+    )
+    result = run_batch(load_job_file(path), library)
+    assert len(result.results[0].measurements["ranked"]) == 1
+
+
+def test_run_batch_identify_empty_library(tmp_path, base_wav):
+    empty = VoiceLibrary(tmp_path / "empty-library")
+    path = _write_jobs(tmp_path, [{"type": "identify", "wav": base_wav}], out_dir="out")
+    result = run_batch(load_job_file(path), empty)
+    assert result.results[0].status == "failed"
+    assert "empty" in result.results[0].summary

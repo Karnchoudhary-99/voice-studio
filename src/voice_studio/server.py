@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from voice_studio.api import MAX_BODY_BYTES, Request, VoiceStudioApi
 from voice_studio.library import VoiceLibrary, default_library_dir
+from voice_studio.ratelimit import DEFAULT_RATE_LIMIT, RATE_LIMIT_ENV_VAR
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -36,6 +37,31 @@ def resolve_token(flag: str | None = None) -> str | None:
         if candidate and candidate.strip():
             return candidate.strip()
     return None
+
+
+def resolve_rate_limit(flag: int | None = None) -> int:
+    """Pick the per-minute rate limit: explicit flag wins, then env.
+
+    Blank env means the default (120). A non-integer or negative
+    value raises :class:`ValueError` — the CLI turns that into a
+    usage error instead of starting a misconfigured server.
+    """
+    if flag is not None:
+        if flag < 0:
+            raise ValueError("--rate-limit must be a non-negative integer")
+        return flag
+    raw = os.environ.get(RATE_LIMIT_ENV_VAR)
+    if raw is None or not raw.strip():
+        return DEFAULT_RATE_LIMIT
+    try:
+        value = int(raw.strip(), 10)
+    except ValueError:
+        raise ValueError(
+            f"{RATE_LIMIT_ENV_VAR} must be a non-negative integer, got {raw!r}"
+        ) from None
+    if value < 0:
+        raise ValueError(f"{RATE_LIMIT_ENV_VAR} must be a non-negative integer, got {raw!r}")
+    return value
 
 
 class _ApiRequestHandler(BaseHTTPRequestHandler):
@@ -61,23 +87,42 @@ class _ApiRequestHandler(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization")
         if auth:
             headers["authorization"] = auth
-        request = Request(method=method, path=path, body=body, headers=headers)
+        request = Request(
+            method=method,
+            path=path,
+            body=body,
+            headers=headers,
+            client=self.client_address[0],
+        )
         response = self.server.api.handle(request)  # type: ignore[attr-defined]
         if response.raw_body is not None:
-            self._send(response.status, response.raw_body, response.content_type)
+            self._send(
+                response.status,
+                response.raw_body,
+                response.content_type,
+                response.headers,
+            )
         else:
-            self._send_json(response.status, response.payload)
+            self._send_json(response.status, response.payload, response.headers)
 
-    def _send(self, status: int, data: bytes, content_type: str) -> None:
+    def _send(
+        self,
+        status: int,
+        data: bytes,
+        content_type: str,
+        headers: dict | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
-    def _send_json(self, status: int, payload: dict) -> None:
+    def _send_json(self, status: int, payload: dict, headers: dict | None = None) -> None:
         data = json.dumps(payload).encode("utf-8")
-        self._send(status, data, "application/json")
+        self._send(status, data, "application/json", headers)
 
     def do_GET(self) -> None:
         self._handle("GET")
@@ -98,6 +143,7 @@ def make_server(
     port: int = DEFAULT_PORT,
     library: VoiceLibrary | None = None,
     token: str | None = None,
+    rate_limit: int = DEFAULT_RATE_LIMIT,
 ) -> ThreadingHTTPServer:
     """Build (and bind) the API server; call ``serve_forever()`` on it."""
     # NB: `or` would discard an empty library — VoiceLibrary defines
@@ -107,6 +153,7 @@ def make_server(
     api = VoiceStudioApi(
         library if library is not None else VoiceLibrary(default_library_dir()),
         token=token,
+        rate_limit=rate_limit,
     )
     server = ThreadingHTTPServer((host, port), _ApiRequestHandler)
     server.api = api  # type: ignore[attr-defined]
@@ -119,13 +166,18 @@ def serve(
     port: int = DEFAULT_PORT,
     library: VoiceLibrary | None = None,
     token: str | None = None,
+    rate_limit: int = DEFAULT_RATE_LIMIT,
 ) -> None:
     """Serve the studio API until interrupted (Ctrl-C)."""
-    server = make_server(host, port, library, token=token)
+    server = make_server(host, port, library, token=token, rate_limit=rate_limit)
     actual_port = server.server_address[1]
     print(f"Voice Cloning Studio API listening on http://{host}:{actual_port}")
     if token:
         print("API token authentication is ON for /v1/* routes.")
+    if rate_limit:
+        print(f"Rate limit: {rate_limit} requests/minute per key on /v1/* routes.")
+    else:
+        print("Rate limiting is OFF.")
     print("Press Ctrl-C to stop.")
     try:
         server.serve_forever()

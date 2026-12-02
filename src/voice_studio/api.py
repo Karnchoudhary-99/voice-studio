@@ -38,6 +38,14 @@ Pass a token to :class:`VoiceStudioApi` (or ``--token`` to
 ``Authorization: Bearer <token>``; ``GET /`` and ``GET /health``
 stay public.
 
+Every ``/v1/*`` route is also rate-limited — 120 requests per
+minute per Bearer <redacted> (or per client address when no token is
+configured), ``0`` disables it. Over the budget the API answers
+429 ``{"error": "rate_limited", "retry_after": <seconds>}`` with a
+``Retry-After`` header; ``GET /`` and ``GET /health`` are exempt,
+and a failed auth check (401) is answered before the limiter runs,
+so guessing tokens never spends budget.
+
 Audio travels as base64-encoded WAV bytes (``wav_base64`` fields),
 profiles as the same JSON ``SpeakerProfile.to_dict`` produces, so any
 HTTP client can use the API without a special codec. Routing lives in
@@ -74,6 +82,7 @@ from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
 from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.prosody import speak_with_prosody
+from voice_studio.ratelimit import DEFAULT_RATE_LIMIT, RateLimiter
 from voice_studio.style import parse_style
 from voice_studio.tts import speak
 from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
@@ -102,6 +111,10 @@ class Request:
     # HTTP headers, keys lower-cased (the server adapter normalises
     # them); only ``authorization`` is read today, for Bearer tokens.
     headers: dict[str, str] = field(default_factory=dict)
+    # Who the request came from (the server adapter fills this with
+    # the peer address) — the rate limiter's key when no Bearer token
+    # is presented. Empty in tests that do not care about identity.
+    client: str = ""
 
     def bearer_token(self) -> str | None:
         """The token from an ``Authorization: Bearer <token>`` header.
@@ -149,6 +162,10 @@ class Response:
     payload: dict = field(default_factory=dict)
     raw_body: bytes | None = None
     content_type: str = "application/json"
+    # Extra headers to send with the response — today only
+    # ``Retry-After`` on a 429, so a limited client knows how long
+    # to wait. The server adapter is responsible for writing them.
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 def _wav_field(data: dict, name: str) -> tuple:
@@ -192,13 +209,29 @@ class VoiceStudioApi:
     probe) stay public — the page is how a human operator learns the
     server is up, and a load balancer needs the probe without a
     secret. An empty token is the same as no token (open API).
+
+    ``/v1/*`` routes are also rate-limited (``rate_limit`` requests
+    per minute per token, or per client address with no token;
+    default 120, 0 disables). Over budget the API answers 429 with
+    a ``Retry-After`` header, after the auth check, so a bad token
+    still gets its 401 first.
     """
 
-    def __init__(self, library: VoiceLibrary | None = None, token: str | None = None) -> None:
+    def __init__(
+        self,
+        library: VoiceLibrary | None = None,
+        token: str | None = None,
+        rate_limit: int = DEFAULT_RATE_LIMIT,
+        rate_limiter: RateLimiter | None = None,
+    ) -> None:
         # NB: `or` would discard an empty library — VoiceLibrary
         # defines __len__, so an empty one is falsy.
         self.library = library if library is not None else VoiceLibrary(default_library_dir())
         self.token = token or None
+        # A caller-supplied limiter wins (tests inject a small one
+        # with a fake clock); otherwise build one from the per-minute
+        # budget. 0 disables limiting.
+        self.rate_limiter = rate_limiter if rate_limiter is not None else RateLimiter(rate_limit)
 
     # --- routing -----------------------------------------------------------
 
@@ -225,6 +258,37 @@ class VoiceStudioApi:
         if presented is None or not hmac.compare_digest(presented, self.token):
             raise ApiError(401, "unauthorized")
 
+    def _rate_limit_key(self, request: Request) -> str:
+        """The budget key for this request: its token, or its client.
+
+        With a token configured, auth has already run by the time the
+        limiter is consulted, so a presented token is a valid one and
+        each token gets its own budget. Without one, the peer address
+        is the key (``anonymous`` when the adapter did not fill it in,
+        e.g. in tests) — so one address cannot spend another's budget.
+        """
+        presented = request.bearer_token()
+        if presented:
+            return f"token:{presented}"
+        return f"client:{request.client or 'anonymous'}"
+
+    def _rate_limited_response(self, request: Request) -> Response | None:
+        """429 when the key's budget is spent, else ``None`` to proceed.
+
+        Runs after auth, so a 401 is never masked by a 429 — guessing
+        tokens does not spend budget, and a limited client still gets
+        a 401 for a bad token. ``GET /`` and ``GET /health`` never
+        reach here (they return before the ``/v1/`` branch).
+        """
+        result = self.rate_limiter.allow(self._rate_limit_key(request))
+        if result.allowed:
+            return None
+        return Response(
+            429,
+            {"error": "rate_limited", "retry_after": result.retry_after},
+            headers={"Retry-After": str(result.retry_after)},
+        )
+
     def _route(self, request: Request) -> Response:
         method, path = request.method.upper(), request.path.rstrip("/") or "/"
         if method == "GET" and path == "/":
@@ -237,6 +301,9 @@ class VoiceStudioApi:
             return Response(200, {"status": "ok", "version": __version__})
         if path.startswith("/v1/"):
             self._require_auth(request)
+            limited = self._rate_limited_response(request)
+            if limited is not None:
+                return limited
         if method == "GET" and path == "/v1/voices":
             return self._list_voices()
         if method == "POST" and path == "/v1/voices":

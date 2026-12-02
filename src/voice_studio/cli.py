@@ -57,7 +57,13 @@ from voice_studio.narration import parse_narration_document, render_narration, t
 from voice_studio.prosody import extract_prosody, speak_with_prosody
 from voice_studio.quality import assess_file
 from voice_studio.repl import run_repl
-from voice_studio.server import DEFAULT_HOST, DEFAULT_PORT, resolve_token, serve
+from voice_studio.server import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    resolve_rate_limit,
+    resolve_token,
+    serve,
+)
 from voice_studio.style import STYLES, list_styles
 from voice_studio.tts import speak
 from voice_studio.verify import (
@@ -371,6 +377,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Read the API token from this file (first line, stripped) — "
         "an alternative to --token that keeps the secret out of argv.",
+    )
+    serve_cmd.add_argument(
+        "--rate-limit",
+        type=int,
+        default=None,
+        help="Cap /v1/* requests per minute per key (default 120, 0 disables; "
+        "or set VOICE_STUDIO_RATE_LIMIT). Over the budget the API answers 429.",
     )
 
     batch_cmd = subparsers.add_parser(
@@ -1117,11 +1130,17 @@ def _serve(args: argparse.Namespace) -> int:
         if not token:
             print("error: --token-file is empty", file=sys.stderr)
             return 2
+    try:
+        rate_limit = resolve_rate_limit(args.rate_limit)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     serve(
         host=args.host,
         port=args.port,
         library=_library(args),
         token=resolve_token(token),
+        rate_limit=rate_limit,
     )
     return 0
 

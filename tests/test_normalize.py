@@ -132,3 +132,15 @@ class TestExpandSpokenForms:
         assert expand_spoken_forms("dec 45, 2026") == "dec 45, 2026"
         # Numeric slash dates are ambiguous (US vs UK), so untouched.
         assert expand_spoken_forms("on 12/02/2026") == "on 12/02/2026"
+
+    def test_times(self):
+        assert expand_spoken_forms("at 3:45 pm") == "at three forty five p m"
+        assert expand_spoken_forms("at 3:00 pm") == "at three p m"
+        assert expand_spoken_forms("at 3:00") == "at three o clock"
+        assert expand_spoken_forms("at 9:05am") == "at nine oh five a m"
+        assert expand_spoken_forms("at 14:30") == "at fourteen thirty"
+        assert expand_spoken_forms("at 12:00 am") == "at twelve a m"
+
+    def test_times_invalid_left_alone(self):
+        assert expand_spoken_forms("at 25:00") == "at 25:00"
+        assert expand_spoken_forms("at 3:99") == "at 3:99"

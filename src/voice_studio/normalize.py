@@ -174,6 +174,32 @@ def _expand_iso_date(match: re.Match) -> str:
     return f"{_MONTH_NAMES[month]} {spell_ordinal(day)} {_spell_year(year)}"
 
 
+# Clock times: "3:45 pm", "14:30", "9:05am". Minutes of 00 read as
+# "o clock" when no am/pm follows ("3:00" -> "three o clock"); with
+# am/pm the marker is spoken ("3:00 pm" -> "three p m").
+_TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})\s*(am|pm)?\b")
+
+
+def _expand_time(match: re.Match) -> str:
+    hour, minute = int(match.group(1)), int(match.group(2))
+    marker = match.group(3)
+    if hour > 23 or minute > 59:
+        return match.group(0)
+    if minute == 0:
+        spoken = f"{spell_cardinal(hour)} o clock"
+    elif minute < 10:
+        spoken = f"{spell_cardinal(hour)} oh {spell_cardinal(minute)}"
+    else:
+        spoken = f"{spell_cardinal(hour)} {spell_cardinal(minute)}"
+    if marker:
+        # Drop a bare "o clock" before the marker: "3:00 pm" is
+        # "three p m", not "three o clock p m".
+        if minute == 0:
+            spoken = spell_cardinal(hour)
+        spoken = f"{spoken} {' '.join(marker)}"
+    return spoken
+
+
 def _expand_currency(match: re.Match) -> str:
     symbol, whole_raw, cents_raw = match.group(1), match.group(2), match.group(3)
     whole = int(whole_raw.replace(",", ""))
@@ -252,4 +278,5 @@ def expand_spoken_forms(text: str) -> str:
     text = _ISO_DATE_RE.sub(_expand_iso_date, text)
     text = _MONTH_FIRST_RE.sub(_expand_month_first, text)
     text = _DAY_FIRST_RE.sub(_expand_day_first, text)
+    text = _TIME_RE.sub(_expand_time, text)
     return text

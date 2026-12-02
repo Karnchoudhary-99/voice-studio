@@ -122,9 +122,7 @@ class Config:
         if self.lexicon_path is not None:
             self.lexicon_path = _validate_str("lexicon_path", self.lexicon_path)
         if self.eval_history_path is not None:
-            self.eval_history_path = _validate_str(
-                "eval_history_path", self.eval_history_path
-            )
+            self.eval_history_path = _validate_str("eval_history_path", self.eval_history_path)
         self.host = _validate_str("host", self.host)
         self.port = _validate_int("port", self.port, 1, 65535)
         if self.rate_limit is not None:
@@ -184,15 +182,15 @@ class Config:
         if key not in _FIELD_TYPES:
             raise ConfigError(f"unknown config key {key!r}")
         expected = _FIELD_TYPES[key]
-        if expected is int:
-            try:
-                value: object = int(raw, 10)
-            except ValueError:
-                raise ConfigError(f"config {key!r} must be an integer, got {raw!r}") from None
-        elif raw.strip().lower() in ("", "none", "null"):
+        if raw.strip().lower() in ("", "none", "null"):
             if key not in _OPTIONAL_FIELDS:
                 raise ConfigError(f"config {key!r} cannot be cleared (it always has a value)")
-            value = None
+            value: object = None
+        elif expected is int:
+            try:
+                value = int(raw, 10)
+            except ValueError:
+                raise ConfigError(f"config {key!r} must be an integer, got {raw!r}") from None
         else:
             value = raw
         # Validate on a copy first (dataclasses.replace re-runs

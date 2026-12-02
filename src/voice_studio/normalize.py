@@ -81,6 +81,35 @@ _ORDINAL_LAST_WORD = {
 # every grouped number, year, amount and ordinal the studio speaks.
 MAX_CARDINAL = 999_999
 
+# Currency symbols and their (singular, plural) spoken names. Amounts
+# are read the way people say them: "$12.50" -> "twelve dollars fifty
+# cents", "$1" -> "one dollar", "$0.50" -> "fifty cents".
+_CURRENCIES = {
+    "$": ("dollar", "dollars", "cent", "cents"),
+    "£": ("pound", "pounds", "penny", "pence"),
+    "€": ("euro", "euros", "cent", "cents"),
+    "₹": ("rupee", "rupees", "paisa", "paise"),
+}
+
+_CURRENCY_RE = re.compile(
+    r"([$£€₹])\s?(\d[\d,]*)(?:\.(\d{1,2}))?(?![\d.])"
+)
+
+
+def _expand_currency(match: re.Match) -> str:
+    symbol, whole_raw, cents_raw = match.group(1), match.group(2), match.group(3)
+    whole = int(whole_raw.replace(",", ""))
+    cents = int(cents_raw.ljust(2, "0")) if cents_raw else 0
+    singular, plural, cent_singular, cent_plural = _CURRENCIES[symbol]
+    parts: list[str] = []
+    if whole:
+        parts.append(f"{spell_cardinal(whole)} {singular if whole == 1 else plural}")
+    if cents:
+        parts.append(f"{spell_cardinal(cents)} {cent_singular if cents == 1 else cent_plural}")
+    if not parts:  # "$0.00" — still say something.
+        return f"zero {plural}"
+    return " ".join(parts)
+
 
 def spell_cardinal(n: int) -> str:
     """Spell a cardinal number as words (0..999,999).
@@ -119,4 +148,5 @@ def expand_spoken_forms(text: str) -> str:
     """
     if not isinstance(text, str):
         raise TypeError("text must be a string")
+    text = _CURRENCY_RE.sub(_expand_currency, text)
     return text

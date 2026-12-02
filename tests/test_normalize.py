@@ -53,3 +53,23 @@ class TestExpandSpokenForms:
     def test_rejects_non_string(self):
         with pytest.raises(TypeError):
             expand_spoken_forms(42)
+
+    def test_currency_dollars(self):
+        assert expand_spoken_forms("it costs $12.50") == "it costs twelve dollars fifty cents"
+        assert expand_spoken_forms("$1") == "one dollar"
+        assert expand_spoken_forms("$5.00") == "five dollars"
+        assert expand_spoken_forms("$0.50") == "fifty cents"
+        assert expand_spoken_forms("$0.01") == "one cent"
+        assert expand_spoken_forms("$0.00") == "zero dollars"
+        assert expand_spoken_forms("$1,234.56") == (
+            "one thousand two hundred thirty four dollars fifty six cents"
+        )
+
+    def test_currency_other_symbols(self):
+        assert expand_spoken_forms("£5") == "five pounds"
+        assert expand_spoken_forms("£1.01") == "one pound one penny"
+        assert expand_spoken_forms("€20") == "twenty euros"
+        assert expand_spoken_forms("₹99.50") == "ninety nine rupees fifty paise"
+
+    def test_currency_mid_sentence(self):
+        assert expand_spoken_forms("pay $10 now") == "pay ten dollars now"

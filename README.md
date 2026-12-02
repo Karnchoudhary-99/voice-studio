@@ -25,6 +25,7 @@ reference recording, then speak any text in that voice.
 - [x] Voice morphing (blend two profiles into a new voice)
 - [x] Speaker identification (rank a clip against every library voice)
 - [x] Reference quality assessment (score a recording before cloning: verdict, issues, tips)
+- [x] Voice activity detection (find the speech segments in a recording, extract speech-only audio)
 - [x] Speaking styles (happy/excited/sad/angry/calm delivery: pitch, tempo, energy, pauses)
 - [x] Web UI (browser page at `/`: analyse, library, speak, clone, verify — no build step, no CDN)
 - [x] Prosody transfer (borrow a recording's pitch + energy contour for a spoken line)
@@ -152,6 +153,34 @@ Measured baseline (`docs/quality-baseline.md`, from
 4 dB, 3.7% clipping to `good`, a 0.5 s clip and pure silence to
 `poor`. For several clips, `analyze` reports one quality entry per
 clip and surfaces the worst as the headline.
+
+### Voice activity detection — find the speech in a recording
+
+`voice-studio vad` scans a recording for its speech segments —
+frame energies against the clip's own noise floor, a 250 ms
+hangover that bridges the pauses inside an utterance, and a
+minimum-duration filter that drops blips. The quality report above
+uses the same detector for its segment count and longest pause.
+`--extract` keeps just the speech, handy for trimming a rambling
+recording before cloning from it.
+
+```bash
+# List the speech segments of a recording.
+voice-studio vad reference.wav
+# Speech segments: 1 (61% of 5.0s)
+#   1. 0.99s - 4.02s (3.03s)
+
+# Same report as JSON, and a speech-only WAV on the side.
+voice-studio vad reference.wav --json --extract speech-only.wav
+```
+
+Measured baseline (`docs/vad-baseline.md`, from
+`python examples/vad_demo.py`): a clean 3 s reference is one
+segment at 100%; the same clip padded with 1 s of silence each
+side is still one segment (0.99–4.02 s, 61% speech); two
+utterances split by a 0.6 s gap come out as two segments; steady
+noise (RMS 0.02) invents no speech in the silence; pure silence
+has no segments at all.
 
 ```bash
 # Generate the demo samples (synthetic voices, gitignored WAVs):

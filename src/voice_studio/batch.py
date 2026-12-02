@@ -778,9 +778,7 @@ def _run_quality(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskR
             "n_issues": len(quality.issues),
         },
         error=(
-            ""
-            if quality.verdict != "poor"
-            else f"reference quality is poor: {quality.describe()}"
+            "" if quality.verdict != "poor" else f"reference quality is poor: {quality.describe()}"
         ),
     )
 

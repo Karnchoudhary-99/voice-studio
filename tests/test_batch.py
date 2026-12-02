@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pytest
 
 from voice_studio.analyze import analyze_reference
@@ -807,9 +808,7 @@ def test_run_batch_identify_fails_below_threshold(tmp_path, library, base_wav):
 
 
 def test_run_batch_identify_top_n_caps_ranking(tmp_path, library, base_wav):
-    path = _write_jobs(
-        tmp_path, [{"type": "identify", "wav": base_wav, "top_n": 1}], out_dir="out"
-    )
+    path = _write_jobs(tmp_path, [{"type": "identify", "wav": base_wav, "top_n": 1}], out_dir="out")
     result = run_batch(load_job_file(path), library)
     assert len(result.results[0].measurements["ranked"]) == 1
 
@@ -909,13 +908,9 @@ def test_run_batch_quality_ok_and_report(tmp_path, library, base_wav):
     assert item.measurements["verdict"] in report
 
 
-def test_run_batch_quality_poor_fails(tmp_path, library, tmp_path_factory):
-    from voice_studio.audio import write_wav as _write_wav
-
-    import numpy as np
-
+def test_run_batch_quality_poor_fails(tmp_path, library):
     silent = tmp_path / "silent.wav"
-    _write_wav(str(silent), np.zeros(16000 * 3, dtype=np.float32), 16000)
+    write_wav(str(silent), np.zeros(16000 * 3, dtype=np.float32), 16000)
     path = _write_jobs(tmp_path, [{"type": "quality", "wav": str(silent)}])
     result = run_batch(load_job_file(path), library)
     assert result.results[0].status == "failed"

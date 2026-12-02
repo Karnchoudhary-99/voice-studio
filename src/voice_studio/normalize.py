@@ -91,9 +91,7 @@ _CURRENCIES = {
     "₹": ("rupee", "rupees", "paisa", "paise"),
 }
 
-_CURRENCY_RE = re.compile(
-    r"([$£€₹])\s?(\d[\d,]*)(?:\.(\d{1,2}))?(?![\d]|\.\d)"
-)
+_CURRENCY_RE = re.compile(r"([$£€₹])\s?(\d[\d,]*)(?:\.(\d{1,2}))?(?![\d]|\.\d)")
 
 
 def _spell_year(year: int) -> str:
@@ -118,30 +116,49 @@ def _spell_year(year: int) -> str:
 
 
 _MONTHS = {
-    "jan": 1, "january": 1,
-    "feb": 2, "february": 2,
-    "mar": 3, "march": 3,
-    "apr": 4, "april": 4,
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
     "may": 5,
-    "jun": 6, "june": 6,
-    "jul": 7, "july": 7,
-    "aug": 8, "august": 8,
-    "sep": 9, "sept": 9, "september": 9,
-    "oct": 10, "october": 10,
-    "nov": 11, "november": 11,
-    "dec": 12, "december": 12,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
 }
 _MONTH_NAMES = {
-    1: "january", 2: "february", 3: "march", 4: "april", 5: "may",
-    6: "june", 7: "july", 8: "august", 9: "september", 10: "october",
-    11: "november", 12: "december",
+    1: "january",
+    2: "february",
+    3: "march",
+    4: "april",
+    5: "may",
+    6: "june",
+    7: "july",
+    8: "august",
+    9: "september",
+    10: "october",
+    11: "november",
+    12: "december",
 }
 _MONTH_WORD = "|".join(sorted(_MONTHS, key=len, reverse=True))
 
 # "Dec 3, 2026", "December 3rd 2026", "3 Dec 2026", "3rd of December 2026"
-_MONTH_FIRST_RE = re.compile(
-    rf"\b({_MONTH_WORD})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b"
-)
+_MONTH_FIRST_RE = re.compile(rf"\b({_MONTH_WORD})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b")
 _DAY_FIRST_RE = re.compile(
     rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH_WORD})\.?,?\s+(\d{{4}})\b"
 )
@@ -253,9 +270,7 @@ _ABBREVIATIONS = {
     "vs": "versus",
     "approx": "approximately",
 }
-_ABBR_RE = re.compile(
-    r"\b(dr|mr|mrs|ms|etc|e\.g|i\.e|vs|approx)\.(?=\s|$)"
-)
+_ABBR_RE = re.compile(r"\b(dr|mr|mrs|ms|etc|e\.g|i\.e|vs|approx)\.(?=\s|$)")
 _NO_NUMBER_RE = re.compile(r"\bno\.\s+(?=\d)")
 
 

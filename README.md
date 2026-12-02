@@ -39,6 +39,7 @@ reference recording, then speak any text in that voice.
 - [x] API rate limiting (120 requests/minute per key on `/v1/*` — `--rate-limit` / `VOICE_STUDIO_RATE_LIMIT`, 429 + `Retry-After`; auth still answers 401 first, `GET /` + `GET /health` exempt)
 - [x] Streaming synthesis (sentence-sized chunks rendered one at a time — `iter_speech_chunks` / `speak_streamed`, `voice-studio speak --stream`)
 - [x] Voice similarity matrix (every voice compared against every other — `voice-studio matrix`, `GET /v1/voices/matrix`; nearest neighbours + duplicate clusters)
+- [x] Text normalisation expansion (amounts, dates, times, ordinals, years, grouped numbers, abbreviations spoken as words — `voice_studio.normalize`; bare numbers keep the per-digit reading)
 
 ## Design
 
@@ -289,6 +290,17 @@ sentence-level pitch contour (statements drift down, questions rise
 to 1.25x), then rendered as harmonic stacks shaped by the cloned
 voice's adapted formants, so the output carries the speaker's
 timbre and pitch.
+
+Structured written forms are expanded into words before the
+digit pass: amounts (`$12.50` → `twelve dollars fifty cents`),
+dates (`Dec 3, 2026` → `december third twenty twenty six`), times
+(`3:45 pm` → `three forty five p m`), ordinals (`21st` →
+`twenty first`), years (`2026` → `twenty twenty six`) and common
+abbreviations (`Dr.` → `doctor`). Bare numbers keep the historic
+per-digit reading (`911` → `nineoneone`), and ambiguous forms are
+left alone rather than guessed at — numeric slash dates
+(`12/02/2026`) and `st.` (street vs saint) pass through untouched.
+See `docs/normalization-baseline.md` for the full table.
 
 Measured on the synthetic speakers (speaker B, target 190 Hz):
 

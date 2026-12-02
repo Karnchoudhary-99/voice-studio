@@ -119,7 +119,9 @@ class TestExpandSpokenForms:
         assert expand_spoken_forms("on dec 3, 2026") == "on december third twenty twenty six"
         assert expand_spoken_forms("on december 3rd 2026") == "on december third twenty twenty six"
         assert expand_spoken_forms("jan 1, 2000") == "january first two thousand"
-        assert expand_spoken_forms("on sept. 21, 1900") == "on september twenty first nineteen hundred"
+        assert (
+            expand_spoken_forms("on sept. 21, 1900") == "on september twenty first nineteen hundred"
+        )
 
     def test_dates_day_first(self):
         assert expand_spoken_forms("on 3 dec 2026") == "on december third twenty twenty six"

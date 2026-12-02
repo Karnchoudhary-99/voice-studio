@@ -114,6 +114,19 @@ by feature rather than by day.
   mean similarity 0.792. The server adapter now parses the query
   string into `Request.query` — previously it was dropped, so a
   `?threshold=` on a live server would have been silently ignored.
+- Text normalisation expansion (`src/voice_studio/normalize.py` —
+  `expand_spoken_forms`, wired into `normalize_text`): amounts
+  (`$12.50` → `twelve dollars fifty cents`, also £/€/₹), dates
+  (`Dec 3, 2026`, `3 Dec 2026`, `2026-12-02` → `december third
+  twenty twenty six`), times (`3:45 pm` → `three forty five p m`),
+  ordinals (`21st` → `twenty first`), years (`2026` → `twenty
+  twenty six`), comma-grouped numbers (`1,234`), and abbreviations
+  (`Dr.` → `doctor`, `e.g.` → `for example`). Bare numbers keep the
+  historic per-digit reading (`911` → `nineoneone`); ambiguous
+  forms (slash dates, `st.`) are left alone rather than guessed.
+  Two real bugs found by tests: the year 2000 read as "twenty
+  hundred", and a currency amount before a sentence period
+  (`$12.50.`) never matched — both fixed, with regression tests.
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

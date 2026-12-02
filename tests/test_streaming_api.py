@@ -172,3 +172,41 @@ class TestSpeakStream:
             _call(api, "POST", "/v1/speak/stream", {"voice": "Alice", "text": "Hello."})
         )
         assert first[0]["wav_base64"] != plain[0]["wav_base64"]
+
+
+class TestIdentifyEndpoint:
+    def test_identifies_alice_clip(self, api):
+        clip = _wav_b64(synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=2, sample_rate=SR))
+        response = _call(api, "POST", "/v1/identify", {"wav_base64": clip})
+        assert response.status == 200
+        body = response.payload
+        assert body["identified"] is True
+        assert body["best"]["voice"] == "Alice"
+        assert body["best"]["similarity"] > 0.9
+        assert [r["voice"] for r in body["ranked"]] == ["Alice", "Bob"]
+
+    def test_unknown_speaker_below_threshold(self, api):
+        clip = _wav_b64(synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=2, sample_rate=SR))
+        response = _call(
+            api, "POST", "/v1/identify", {"wav_base64": clip, "threshold": 0.999}
+        )
+        assert response.status == 200
+        assert response.payload["identified"] is False
+        assert response.payload["best"]["voice"] == "Alice"
+
+    def test_top_n_caps_ranking(self, api):
+        clip = _wav_b64(synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=2, sample_rate=SR))
+        response = _call(api, "POST", "/v1/identify", {"wav_base64": clip, "top_n": 1})
+        assert len(response.payload["ranked"]) == 1
+
+    def test_rejects_bad_requests(self, api):
+        assert _call(api, "POST", "/v1/identify", {}).status == 400
+        clip = _wav_b64(synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=2, sample_rate=SR))
+        assert (
+            _call(api, "POST", "/v1/identify", {"wav_base64": clip, "threshold": 1.5}).status
+            == 400
+        )
+        assert (
+            _call(api, "POST", "/v1/identify", {"wav_base64": clip, "top_n": 0}).status
+            == 400
+        )

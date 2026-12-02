@@ -90,7 +90,7 @@ from voice_studio.ratelimit import DEFAULT_RATE_LIMIT, RateLimiter
 from voice_studio.stream import iter_speech_chunks
 from voice_studio.style import parse_style
 from voice_studio.tts import normalize_text, speak
-from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
+from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, identify_samples, verify_samples
 from voice_studio.webui import WEBUI_HTML
 
 MAX_BODY_BYTES = 64 * 1024 * 1024
@@ -351,6 +351,8 @@ class VoiceStudioApi:
             return self._evaluate(request.json_body())
         if method == "POST" and path == "/v1/verify":
             return self._verify(request.json_body())
+        if method == "POST" and path == "/v1/identify":
+            return self._identify(request.json_body())
         raise ApiError(404, f"no route for {request.method} {request.path}")
 
     # --- library -----------------------------------------------------------
@@ -794,6 +796,50 @@ class VoiceStudioApi:
                 "accepted": result.accepted,
                 "margin": result.margin,
                 "voice": profile.name,
+                "summary": result.describe(),
+            },
+        )
+
+    def _identify(self, data: dict) -> Response:
+        """Rank an uploaded clip against every library voice.
+
+        Verification asks "is this Alice?"; identification asks "who
+        is this?" — the same embedding, scored against the whole
+        library instead of one claimed voice. ``identified`` is true
+        when the closest voice clears ``threshold`` (default 0.85);
+        ``top_n`` (default 3) caps the ranking.
+        """
+        samples, sample_rate = _wav_field(data, "wav_base64")
+        threshold = data.get("threshold", DEFAULT_VERIFY_THRESHOLD)
+        if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
+            raise ApiError(400, "field 'threshold' must be a number")
+        if not 0.0 <= threshold <= 1.0:
+            raise ApiError(400, "field 'threshold' must be in [0, 1]")
+        top_n = data.get("top_n", 3)
+        if not isinstance(top_n, int) or isinstance(top_n, bool) or top_n < 1:
+            raise ApiError(400, "field 'top_n' must be a positive integer")
+        profiles = [entry.profile for entry in self.library.list_voices()]
+        result = identify_samples(
+            _at_16k(samples, sample_rate),
+            TARGET_SAMPLE_RATE,
+            profiles,
+            threshold=float(threshold),
+            top_n=top_n,
+        )
+        return Response(
+            200,
+            {
+                "identified": result.identified,
+                "threshold": result.threshold,
+                "best": (
+                    {"voice": result.best[0], "similarity": round(result.best[1], 3)}
+                    if result.best
+                    else None
+                ),
+                "ranked": [
+                    {"voice": name, "similarity": round(similarity, 3)}
+                    for name, similarity in result.ranked
+                ],
                 "summary": result.describe(),
             },
         )

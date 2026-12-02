@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from voice_studio.analyze import analyze_reference
-from voice_studio.audio import write_wav
+from voice_studio.audio import load_wav, write_wav
 from voice_studio.cli import main
 from voice_studio.eval_history import EvalRun, append_run, load_runs
 from voice_studio.library import VoiceLibrary
@@ -521,6 +521,44 @@ def test_cli_quality_flags_noisy_clip(tmp_path, capsys):
 
 def test_cli_quality_missing_file_returns_error(capsys):
     assert main(["quality", "/nonexistent/nope.wav"]) == 2
+
+
+def test_cli_vad_text_output(tmp_path, capsys):
+    clean = synthesize_utterance(SPEAKER_A, duration_s=2.0, seed=1, sample_rate=SR)
+    clip = np.concatenate([np.zeros(SR, dtype=np.float32), clean, np.zeros(SR, dtype=np.float32)])
+    path = tmp_path / "padded.wav"
+    write_wav(str(path), clip, SR)
+    assert main(["vad", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "Speech segments: 1 (51% of 4.0s)" in out
+    assert "1. 0.99s - 3.02s" in out
+
+
+def test_cli_vad_json_output(tmp_path, capsys):
+    path = _sample_wav(tmp_path, SPEAKER_A, 1, "a1.wav")
+    assert main(["vad", path, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["duration_s"] == pytest.approx(3.0, abs=0.01)
+    assert len(data["segments"]) == 1
+    assert data["speech_ratio"] == pytest.approx(1.0, abs=0.05)
+    assert data["extracted_to"] is None
+
+
+def test_cli_vad_extract_writes_speech_only(tmp_path, capsys):
+    clean = synthesize_utterance(SPEAKER_A, duration_s=2.0, seed=1, sample_rate=SR)
+    clip = np.concatenate([np.zeros(SR, dtype=np.float32), clean, np.zeros(SR, dtype=np.float32)])
+    path = tmp_path / "padded.wav"
+    write_wav(str(path), clip, SR)
+    out_path = tmp_path / "speech-only.wav"
+    assert main(["vad", str(path), "--extract", str(out_path)]) == 0
+    out = capsys.readouterr().out
+    assert "Speech-only audio written to" in out
+    samples, _ = load_wav(str(out_path))
+    assert len(samples) / SR == pytest.approx(2.2, abs=0.15)
+
+
+def test_cli_vad_missing_file_returns_error(capsys):
+    assert main(["vad", "/nonexistent/nope.wav"]) == 2
 
 
 def test_cli_analyze_prints_quality_and_tips(tmp_path, capsys):

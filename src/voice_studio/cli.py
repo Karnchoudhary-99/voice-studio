@@ -66,6 +66,7 @@ from voice_studio.server import (
 )
 from voice_studio.style import STYLES, list_styles
 from voice_studio.tts import speak
+from voice_studio.vad import detect_speech, extract_speech, speech_ratio
 from voice_studio.verify import (
     DEFAULT_VERIFY_THRESHOLD,
     evaluate_verification,
@@ -123,6 +124,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     quality.add_argument("wav", help="WAV reference recording to assess.")
     quality.add_argument("--json", action="store_true", help="Print the report as JSON.")
+
+    vad = subparsers.add_parser("vad", help="Detect the speech segments in a recording.")
+    vad.add_argument("wav", help="WAV recording to scan for speech.")
+    vad.add_argument("--json", action="store_true", help="Print the segments as JSON.")
+    vad.add_argument(
+        "--extract",
+        help="Write a speech-only WAV (the detected segments joined) to this path.",
+    )
 
     clone = subparsers.add_parser(
         "clone", help="Clone a base recording toward a speaker profile's voice."
@@ -601,6 +610,10 @@ def _quality(args: argparse.Namespace) -> int:
             f"  Duration: {quality.duration_s:.1f}s "
             f"({quality.voiced_duration_s:.1f}s of speech, {quality.voiced_fraction:.0%} voiced)"
         )
+        print(
+            f"  Speech segments: {quality.speech_segments} "
+            f"(longest pause {quality.longest_pause_s:.1f}s)"
+        )
         if quality.snr_db is not None:
             print(f"  SNR: {quality.snr_db:.0f} dB")
         print(
@@ -613,6 +626,45 @@ def _quality(args: argparse.Namespace) -> int:
             print(f"  Issue: {issue}")
         for recommendation in quality.recommendations:
             print(f"  Tip: {recommendation}")
+    return 0
+
+
+def _vad(args: argparse.Namespace) -> int:
+    try:
+        samples, sample_rate = load_wav(args.wav)
+    except (AudioError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if sample_rate != TARGET_SAMPLE_RATE:
+        samples = resample(samples, sample_rate, TARGET_SAMPLE_RATE)
+        sample_rate = TARGET_SAMPLE_RATE
+    segments = detect_speech(samples, sample_rate)
+    ratio = speech_ratio(samples, sample_rate)
+    duration_s = len(samples) / sample_rate
+    if args.extract:
+        write_wav(args.extract, extract_speech(samples, sample_rate), sample_rate)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "file": args.wav,
+                    "duration_s": round(duration_s, 3),
+                    "speech_s": round(sum(s.duration_s for s in segments), 3),
+                    "speech_ratio": round(ratio, 3),
+                    "segments": [s.to_dict() for s in segments],
+                    "extracted_to": args.extract,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(f"Speech segments: {len(segments)} ({ratio:.0%} of {duration_s:.1f}s)")
+        for i, segment in enumerate(segments, start=1):
+            print(
+                f"  {i}. {segment.start_s:.2f}s - {segment.end_s:.2f}s ({segment.duration_s:.2f}s)"
+            )
+        if args.extract:
+            print(f"Speech-only audio written to {args.extract}")
     return 0
 
 
@@ -1358,6 +1410,8 @@ def main(argv=None) -> int:
         return _analyze(args)
     if args.command == "quality":
         return _quality(args)
+    if args.command == "vad":
+        return _vad(args)
     if args.command == "compare":
         return _compare(args)
     if args.command == "clone":

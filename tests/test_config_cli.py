@@ -166,3 +166,107 @@ def test_speak_applies_configured_lexicon(home, tmp_path, capsys):
     )
     assert main(["speak", "Learn SQL today", "--out", str(out_path), "--lexicon", str(other)]) == 0
     assert "Pronunciation lexicon applied (2 entries)" in capsys.readouterr().out
+
+
+def test_serve_uses_configured_host_port_token_file_and_rate_limit(
+    home, tmp_path, monkeypatch, capsys
+):
+    token_file = tmp_path / "token.txt"
+    token_file.write_text("secret-token\n", encoding="utf-8")
+    assert main(["config", "set", "host", "0.0.0.0"]) == 0
+    assert main(["config", "set", "port", "9001"]) == 0
+    assert main(["config", "set", "token_file", str(token_file)]) == 0
+    assert main(["config", "set", "rate_limit", "42"]) == 0
+    seen = {}
+
+    def _stub_serve(**kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr("voice_studio.cli.serve", _stub_serve)
+    assert main(["serve"]) == 0
+    assert seen["host"] == "0.0.0.0"
+    assert seen["port"] == 9001
+    assert seen["token"] == "secret-token"
+    assert seen["rate_limit"] == 42
+    # Flags win over the configured values.
+    assert main(["serve", "--host", "127.0.0.9", "--port", "9002"]) == 0
+    assert seen["host"] == "127.0.0.9"
+    assert seen["port"] == 9002
+    assert seen["token"] == "secret-token"
+
+
+def test_serve_rate_limit_env_beats_config(home, tmp_path, monkeypatch):
+    assert main(["config", "set", "rate_limit", "42"]) == 0
+    monkeypatch.setenv("VOICE_STUDIO_RATE_LIMIT", "7")
+    seen = {}
+
+    def _stub_serve(**kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr("voice_studio.cli.serve", _stub_serve)
+    assert main(["serve"]) == 0
+    assert seen["rate_limit"] == 7
+
+
+def _stub_run_batch(monkeypatch):
+    seen = {}
+
+    class _Result:
+        passed = True
+
+        def headline(self):
+            return "stubbed batch: all ok"
+
+    def _stub(job, library, **kwargs):
+        seen.update(kwargs)
+        return _Result()
+
+    monkeypatch.setattr("voice_studio.cli.run_batch", _stub)
+    return seen
+
+
+def _write_jobs(tmp_path, jobs=None):
+    # A bare "matrix" task validates with no files on disk; run_batch
+    # is stubbed in these tests, so the task never executes.
+    path = tmp_path / "jobs.json"
+    path.write_text(
+        json.dumps({"version": 1, "jobs": jobs or [{"type": "matrix"}]}), encoding="utf-8"
+    )
+    return str(path)
+
+
+def test_batch_workers_from_config(home, tmp_path, monkeypatch, capsys):
+    seen = _stub_run_batch(monkeypatch)
+    assert main(["config", "set", "workers", "4"]) == 0
+    assert main(["batch", _write_jobs(tmp_path)]) == 0
+    assert seen["workers"] == 4
+    # A --workers flag wins over the configured value.
+    assert main(["batch", _write_jobs(tmp_path), "--workers", "2"]) == 0
+    assert seen["workers"] == 2
+
+
+def test_batch_workers_unset_falls_back_to_job_file(home, tmp_path, monkeypatch, capsys):
+    seen = _stub_run_batch(monkeypatch)
+    assert main(["batch", _write_jobs(tmp_path)]) == 0
+    assert seen["workers"] is None
+
+
+def test_lexicon_command_uses_configured_path(home, tmp_path, capsys):
+    lexicon_path = tmp_path / "my-lexicon.json"
+    assert main(["config", "set", "lexicon_path", str(lexicon_path)]) == 0
+    assert main(["lexicon", "add", "SQL", "sequel"]) == 0
+    assert "Added sql -> sequel" in capsys.readouterr().out
+    assert json.loads(lexicon_path.read_text())["entries"] == {"sql": "sequel"}
+    assert not (home / ".voice-studio" / "lexicon.json").exists()
+    assert main(["lexicon", "list"]) == 0
+    assert "sql -> sequel" in capsys.readouterr().out
+
+
+def test_eval_history_uses_configured_path(home, tmp_path, capsys):
+    history_path = tmp_path / "my-history.jsonl"
+    assert main(["config", "set", "eval_history_path", str(history_path)]) == 0
+    assert main(["eval", "--record", "--label", "config-test"]) == 0
+    assert history_path.exists()
+    assert not (home / ".voice-studio" / "eval-history.jsonl").exists()
+    assert main(["eval-history"]) == 0
+    assert "config-test" in capsys.readouterr().out

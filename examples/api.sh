@@ -41,5 +41,17 @@ curl -s -X POST "$BASE/v1/speak" \
   -d '{"voice": "alice", "text": "Hello from Mars."}' \
   | python3 -c "import json,sys; d=json.load(sys.stdin); print('spoke', d['n_words'], 'words,', round(d['duration_s'], 1), 's, similarity', round(d['similarity'], 3))"
 
+echo "== POST /v1/speak/stream =="
+curl -s -N -X POST "$BASE/v1/speak/stream" \
+  -H 'Content-Type: application/json' \
+  -d '{"voice": "alice", "text": "Hello Mars, welcome to the red planet where the dust storms rage for weeks on end. Good evening from the dome, the lights are on and the crowd is roaring."}' \
+  | python3 -c "import json,sys; evs=[json.loads(l) for l in sys.stdin if l.strip()]; chunks=[e for e in evs if e['event']=='chunk']; print('streamed', len(chunks), 'chunk(s),', round(evs[-1]['duration_s'], 1), 's total')"
+
+echo "== POST /v1/identify =="
+curl -s -X POST "$BASE/v1/identify" \
+  -H 'Content-Type: application/json' \
+  -d "{\"wav_base64\": \"$REF_B64\"}" \
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print('identified:', d['best']['voice'], 'at', round(d['best']['similarity'], 3))"
+
 echo "== DELETE /v1/voices/alice =="
 curl -s -X DELETE "$BASE/v1/voices/alice"; echo

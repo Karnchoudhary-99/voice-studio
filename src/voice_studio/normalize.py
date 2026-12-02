@@ -92,7 +92,7 @@ _CURRENCIES = {
 }
 
 _CURRENCY_RE = re.compile(
-    r"([$£€₹])\s?(\d[\d,]*)(?:\.(\d{1,2}))?(?![\d.])"
+    r"([$£€₹])\s?(\d[\d,]*)(?:\.(\d{1,2}))?(?![\d]|\.\d)"
 )
 
 
@@ -329,11 +329,11 @@ def spell_ordinal(n: int) -> str:
 def expand_spoken_forms(text: str) -> str:
     """Expand structured written forms in ``text`` into spoken words.
 
-    Only the cardinal-number helper exists so far; currency, dates,
-    times, ordinals, years and abbreviations land in later commits.
-    The input is expected to be lower-cased already (as
-    :func:`~voice_studio.tts.normalize_text` provides); matching is
-    case-insensitive either way.
+    Currency, dates, times, ordinals, years, grouped numbers and
+    common abbreviations are all expanded; anything else passes
+    through unchanged. The input is expected to be lower-cased
+    already (as :func:`~voice_studio.tts.normalize_text` provides);
+    matching is case-insensitive either way.
     """
     if not isinstance(text, str):
         raise TypeError("text must be a string")

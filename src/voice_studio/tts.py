@@ -32,6 +32,7 @@ from voice_studio.clone import VoiceModel, adapt_speaker_spec, measure_voice
 from voice_studio.effects import EffectSpec, apply_effects, parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.lexicon import Lexicon, apply_lexicon
+from voice_studio.normalize import expand_spoken_forms
 from voice_studio.style import StylePreset, parse_style
 from voice_studio.synth import N_HARMONICS, SPEAKER_A, SpeakerSpec, formant_weight
 
@@ -82,6 +83,14 @@ def normalize_text(text: str, lexicon: Lexicon | None = None) -> str:
     collapses repeated whitespace. Raises ``ValueError`` when nothing
     speakable remains.
 
+    Before the per-digit pass, structured written forms are expanded
+    into words by :func:`voice_studio.normalize.expand_spoken_forms` —
+    amounts ("$12.50" -> "twelve dollars fifty cents"), dates
+    ("Dec 3, 2026"), times ("3:45 pm"), ordinals ("21st"), years
+    ("2026") and common abbreviations ("Dr." -> "doctor"). Bare
+    numbers keep the historic per-digit reading ("42" -> "four two"),
+    so codes and phone numbers still sound right.
+
     ``lexicon`` (a :class:`~voice_studio.lexicon.Lexicon`) is applied
     first, so its spoken spellings are what gets normalised — "SQL"
     becomes "sequel" before the planner ever sees it.
@@ -92,6 +101,7 @@ def normalize_text(text: str, lexicon: Lexicon | None = None) -> str:
         raise ValueError(f"text is too long ({len(text)} chars, max {MAX_TEXT_CHARS})")
     text = apply_lexicon(text, lexicon)
     lowered = text.lower()
+    lowered = expand_spoken_forms(lowered)
     spelled = "".join(_DIGIT_WORDS.get(ch, ch) for ch in lowered)
     # Apostrophes vanish (don't -> dont); hyphens become word gaps.
     spelled = spelled.replace("'", "").replace("-", " ")

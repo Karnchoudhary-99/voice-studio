@@ -36,6 +36,22 @@ def test_normalize_apostrophe_and_hyphen():
     assert normalize_text("Don't stop-believing") == "dont stop believing"
 
 
+def test_normalize_expands_structured_forms():
+    assert normalize_text("Meet on Dec 3, 2026 at 3:45 pm.") == (
+        "meet on december third twenty twenty six at three forty five p m."
+    )
+    assert normalize_text("It costs $12.50.") == "it costs twelve dollars fifty cents."
+    assert normalize_text("She came 2nd in 2026.") == "she came second in twenty twenty six."
+    assert normalize_text("Ask Dr. Smith at No. 5.") == "ask doctor smith at number five."
+
+
+def test_normalize_keeps_per_digit_reading_for_bare_numbers():
+    # Codes and phone numbers still spell digit by digit, glued
+    # together exactly as before ("42" -> "fourtwo").
+    assert normalize_text("Call 911") == "call nineoneone"
+    assert normalize_text("Room 101") == "room onezeroone"
+
+
 @pytest.mark.parametrize("bad", ["", "   ", "...", "?!?!", "### --- ###"])
 def test_normalize_rejects_unspeakable_text(bad):
     with pytest.raises(ValueError):

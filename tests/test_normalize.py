@@ -110,6 +110,11 @@ class TestExpandSpokenForms:
     def test_currency_mid_sentence(self):
         assert expand_spoken_forms("pay $10 now") == "pay ten dollars now"
 
+    def test_currency_before_sentence_period(self):
+        # The period ending the sentence must not block the match.
+        assert expand_spoken_forms("it costs $12.50.") == "it costs twelve dollars fifty cents."
+        assert expand_spoken_forms("it costs $5.") == "it costs five dollars."
+
     def test_dates_month_first(self):
         assert expand_spoken_forms("on dec 3, 2026") == "on december third twenty twenty six"
         assert expand_spoken_forms("on december 3rd 2026") == "on december third twenty twenty six"

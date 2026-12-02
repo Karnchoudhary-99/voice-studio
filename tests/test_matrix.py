@@ -50,9 +50,7 @@ def _entry(name: str, seed: int) -> LibraryEntry:
 
 
 def _profile_for(spec, name: str, seed: int = 0) -> SpeakerProfile:
-    samples = synthesize_utterance(
-        spec, duration_s=3.0, seed=seed, sample_rate=TARGET_SAMPLE_RATE
-    )
+    samples = synthesize_utterance(spec, duration_s=3.0, seed=seed, sample_rate=TARGET_SAMPLE_RATE)
     path = f"/tmp/voice-studio-test-matrix-{name}.wav"
     write_wav(path, samples, TARGET_SAMPLE_RATE)
     return analyze_reference(path, name=name).profile
@@ -124,9 +122,7 @@ def test_nearest_neighbours_top_n_and_errors() -> None:
 
 
 def test_clusters_group_identical_voices() -> None:
-    table = similarity_matrix(
-        [_entry("a", 1), _entry("b", 1), _entry("c", 2), _entry("d", 2)]
-    )
+    table = similarity_matrix([_entry("a", 1), _entry("b", 1), _entry("c", 2), _entry("d", 2)])
     clusters = find_clusters(table, 0.95)
     assert clusters == [["a", "b"], ["c", "d"]]
 
@@ -155,17 +151,13 @@ def test_clusters_empty_without_links_and_threshold_errors() -> None:
 
 def test_report_stats_and_headline(tmp_path) -> None:
     library = VoiceLibrary(tmp_path / "library")
-    assert build_matrix_report(library).headline() == (
-        "Similarity matrix: library is empty"
-    )
+    assert build_matrix_report(library).headline() == ("Similarity matrix: library is empty")
     library.add(_profile("alice", 1))
     library.add(_profile("bob", 2))
     report = build_matrix_report(library)
     assert report.n_voices == 2
     assert report.n_pairs == 1
-    assert report.mean_similarity == pytest.approx(
-        report.matrix["alice"]["bob"]
-    )
+    assert report.mean_similarity == pytest.approx(report.matrix["alice"]["bob"])
     assert "2 voice(s)" in report.headline()
     assert "no duplicate clusters" in report.headline()
 

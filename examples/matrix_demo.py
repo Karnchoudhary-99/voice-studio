@@ -35,9 +35,7 @@ def main() -> int:
         )
         path = f"/tmp/voice-studio-matrix-demo-{name}.wav"
         write_wav(path, samples, TARGET_SAMPLE_RATE)
-        library.add(
-            analyze_reference(path, name=name).profile, overwrite=True
-        )
+        library.add(analyze_reference(path, name=name).profile, overwrite=True)
     report = build_matrix_report(library)
     print(report.headline())
     out_dir = os.path.join(os.path.dirname(__file__), "..", "docs")

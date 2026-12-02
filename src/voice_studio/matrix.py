@@ -79,9 +79,7 @@ def nearest_neighbours(
     return others[:top_n]
 
 
-def find_clusters(
-    matrix: dict[str, dict[str, float]], threshold: float
-) -> list[list[str]]:
+def find_clusters(matrix: dict[str, dict[str, float]], threshold: float) -> list[list[str]]:
     """Groups of voices linked by a similarity at or above ``threshold``.
 
     Union-find over the above-threshold pairs, so chains collapse
@@ -163,9 +161,7 @@ class MatrixReport:
             return "Similarity matrix: library is empty"
         pair = self.most_similar_pair
         pair_text = (
-            f", closest pair {pair[0]!r} ~ {pair[1]!r} at {pair[2]:.3f}"
-            if pair is not None
-            else ""
+            f", closest pair {pair[0]!r} ~ {pair[1]!r} at {pair[2]:.3f}" if pair is not None else ""
         )
         cluster_text = (
             f", {len(self.clusters)} duplicate cluster(s)"
@@ -184,14 +180,10 @@ class MatrixReport:
             "threshold": self.threshold,
             "matrix": self.matrix,
             "mean_similarity": self.mean_similarity,
-            "most_similar_pair": (
-                list(self.most_similar_pair) if self.most_similar_pair else None
-            ),
+            "most_similar_pair": (list(self.most_similar_pair) if self.most_similar_pair else None),
             "clusters": self.clusters,
             "nearest_neighbours": {
-                name: [
-                    [other, score] for other, score in self.nearest(name, top_n=3)
-                ]
+                name: [[other, score] for other, score in self.nearest(name, top_n=3)]
                 for name in self.names
             },
         }
@@ -230,9 +222,7 @@ def build_matrix_from_profiles(
     seen = {profile.name for profile in profiles}
     if len(seen) != len(profiles):
         raise ValueError("profile names must be unique")
-    entries = [
-        LibraryEntry(profile=profile, tags=[], notes="") for profile in profiles
-    ]
+    entries = [LibraryEntry(profile=profile, tags=[], notes="") for profile in profiles]
     names = sorted((entry.name for entry in entries), key=str.lower)
     matrix = similarity_matrix(entries)
     return MatrixReport(
@@ -254,9 +244,7 @@ def format_matrix_report(report: MatrixReport) -> str:
     ]
     pair = report.most_similar_pair
     if pair is not None:
-        lines.append(
-            f"- Closest pair: {pair[0]!r} ~ {pair[1]!r} at {pair[2]:.3f}"
-        )
+        lines.append(f"- Closest pair: {pair[0]!r} ~ {pair[1]!r} at {pair[2]:.3f}")
     lines.append(f"- Duplicate threshold: {report.threshold:.2f}")
     lines.append("")
     if not report.names:
@@ -266,9 +254,7 @@ def format_matrix_report(report: MatrixReport) -> str:
     divider = "| --- |" + "".join(" --- |" for _ in report.names)
     lines.extend([header, divider])
     for first in report.names:
-        cells = "".join(
-            f" {report.matrix[first][second]:.3f} |" for second in report.names
-        )
+        cells = "".join(f" {report.matrix[first][second]:.3f} |" for second in report.names)
         lines.append(f"| {first} |{cells}")
     lines.append("")
     lines.append("## Nearest neighbours")
@@ -285,8 +271,7 @@ def format_matrix_report(report: MatrixReport) -> str:
     lines.append("")
     if not report.clusters:
         lines.append(
-            f"No clusters at threshold {report.threshold:.2f} — no two voices "
-            "are that similar."
+            f"No clusters at threshold {report.threshold:.2f} — no two voices are that similar."
         )
     else:
         for cluster in report.clusters:

@@ -394,9 +394,7 @@ def build_parser() -> argparse.ArgumentParser:
     matrix.add_argument(
         "--json", action="store_true", help="Print the report as JSON instead of text."
     )
-    matrix.add_argument(
-        "--out", help="Write the Markdown report to this file instead of stdout."
-    )
+    matrix.add_argument("--out", help="Write the Markdown report to this file instead of stdout.")
 
     serve_cmd = subparsers.add_parser(
         "serve", help="Serve the studio as a JSON HTTP API (default 127.0.0.1:8000)."

@@ -690,6 +690,44 @@ def _run_identify(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> Task
     )
 
 
+def _run_matrix(task: BatchTask, job: BatchJob, library: VoiceLibrary) -> TaskResult:
+    from voice_studio.matrix import DEFAULT_MATRIX_THRESHOLD
+
+    report = build_matrix_report(
+        library,
+        threshold=float(task.get("threshold", DEFAULT_MATRIX_THRESHOLD)),
+    )
+    out_path = None
+    if task.get("out"):
+        out_path = job.output_path(task.get("out"))
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as handle:
+            handle.write(format_matrix_report(report))
+    json_path = None
+    if task.get("json_out"):
+        json_path = job.output_path(task.get("json_out"))
+        os.makedirs(os.path.dirname(os.path.abspath(json_path)), exist_ok=True)
+        with open(json_path, "w", encoding="utf-8") as handle:
+            handle.write(report.to_json())
+    return TaskResult(
+        index=task.index,
+        kind=task.kind,
+        status="ok",
+        summary=report.headline(),
+        out=out_path,
+        measurements={
+            "n_voices": report.n_voices,
+            "n_pairs": report.n_pairs,
+            "mean_similarity": round(report.mean_similarity, 3),
+            "most_similar_pair": (
+                list(report.most_similar_pair) if report.most_similar_pair else None
+            ),
+            "clusters": report.clusters,
+            "json_out": json_path,
+        },
+    )
+
+
 _RUNNERS = {
     "speak": _run_speak,
     "clone": _run_clone,
@@ -699,6 +737,7 @@ _RUNNERS = {
     "dialogue": _run_dialogue,
     "narrate": _run_narrate,
     "identify": _run_identify,
+    "matrix": _run_matrix,
 }
 
 

@@ -853,3 +853,31 @@ def test_load_job_file_matrix_rejects_bad_fields(tmp_path):
     ]:
         with pytest.raises((ValueError, TypeError)):
             load_job_file(_write_jobs(tmp_path, [bad]))
+
+
+def test_run_batch_matrix_writes_reports(tmp_path, library):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "matrix", "out": "matrix.md", "json_out": "matrix.json"}],
+        out_dir="out",
+    )
+    result = run_batch(load_job_file(path), library)
+    assert result.passed
+    item = result.results[0]
+    assert item.measurements["n_voices"] == 2
+    assert item.measurements["n_pairs"] == 1
+    markdown = (tmp_path / "out" / "matrix.md").read_text(encoding="utf-8")
+    assert "# Voice Similarity Matrix" in markdown
+    assert "Alice" in markdown and "Bob" in markdown
+    data = json.loads((tmp_path / "out" / "matrix.json").read_text(encoding="utf-8"))
+    assert data["voices"] == ["Alice", "Bob"]
+    assert item.out == str(tmp_path / "out" / "matrix.md")
+
+
+def test_run_batch_matrix_empty_library(tmp_path):
+    empty = VoiceLibrary(tmp_path / "empty-library")
+    path = _write_jobs(tmp_path, [{"type": "matrix", "out": "matrix.md"}], out_dir="out")
+    result = run_batch(load_job_file(path), empty)
+    assert result.passed
+    assert result.results[0].measurements["n_voices"] == 0
+    assert "empty" in (tmp_path / "out" / "matrix.md").read_text(encoding="utf-8")

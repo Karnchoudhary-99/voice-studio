@@ -228,6 +228,15 @@ def _validate_task(raw: object, index: int) -> BatchTask:
             raise ValueError(f"job {index} (identify): 'top_n' must be at least 1")
         if "out" in raw and not isinstance(raw["out"], str):
             raise ValueError(f"job {index} (identify): 'out' must be a path")
+    if kind == "matrix":
+        if "threshold" in raw and not isinstance(raw["threshold"], (int, float)):
+            raise ValueError(f"job {index} (matrix): 'threshold' must be a number")
+        if "threshold" in raw and not 0.0 <= raw["threshold"] <= 1.0:
+            raise ValueError(f"job {index} (matrix): 'threshold' must be in [0, 1]")
+        if "out" in raw and not isinstance(raw["out"], str):
+            raise ValueError(f"job {index} (matrix): 'out' must be a path")
+        if "json_out" in raw and not isinstance(raw["json_out"], str):
+            raise ValueError(f"job {index} (matrix): 'json_out' must be a path")
     if kind == "dialogue":
         has_script = isinstance(raw.get("script"), str)
         has_file = isinstance(raw.get("script_file"), str)

@@ -833,3 +833,23 @@ def test_run_batch_identify_writes_report(tmp_path, library, base_wav):
     assert "Alice" in report
     assert "Identified as 'Alice'" in report
     assert result.results[0].out == str(tmp_path / "out" / "id.md")
+
+
+def test_load_job_file_matrix_ok(tmp_path):
+    path = _write_jobs(
+        tmp_path,
+        [{"type": "matrix", "threshold": 0.9, "out": "matrix.md", "json_out": "matrix.json"}],
+        out_dir="out",
+    )
+    assert load_job_file(path).tasks[0].kind == "matrix"
+
+
+def test_load_job_file_matrix_rejects_bad_fields(tmp_path):
+    for bad in [
+        {"type": "matrix", "threshold": "high"},
+        {"type": "matrix", "threshold": 1.5},
+        {"type": "matrix", "out": 7},
+        {"type": "matrix", "json_out": 7},
+    ]:
+        with pytest.raises((ValueError, TypeError)):
+            load_job_file(_write_jobs(tmp_path, [bad]))

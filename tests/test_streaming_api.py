@@ -210,3 +210,45 @@ class TestIdentifyEndpoint:
             _call(api, "POST", "/v1/identify", {"wav_base64": clip, "top_n": 0}).status
             == 400
         )
+
+
+class TestStreamingAuthAndLimits:
+    def test_locked_api_rejects_stream_and_identify_without_token(self, tmp_path):
+        from voice_studio.api import Request, VoiceStudioApi
+        from voice_studio.library import VoiceLibrary
+
+        locked = VoiceStudioApi(VoiceLibrary(tmp_path / "library"), token="secret-token")
+        stream = locked.handle(
+            Request(
+                method="POST",
+                path="/v1/speak/stream",
+                body=json.dumps({"voice": "Alice", "text": "Hi."}).encode(),
+            )
+        )
+        assert stream.status == 401
+        assert stream.stream is None  # no audio leaks past auth
+        identify = locked.handle(Request(method="POST", path="/v1/identify", body=b"{}"))
+        assert identify.status == 401
+
+    def test_rate_limit_applies_to_stream(self, tmp_path):
+        from voice_studio.api import Request, VoiceStudioApi
+        from voice_studio.library import VoiceLibrary
+        from voice_studio.ratelimit import RateLimiter
+
+        limiter = RateLimiter(1, window_seconds=60.0, clock=lambda: 5000.0)
+        limited = VoiceStudioApi(
+            VoiceLibrary(tmp_path / "library"), rate_limiter=limiter
+        )
+        first = limited.handle(Request(method="GET", path="/v1/voices"))
+        assert first.status == 200
+        # The budget is spent: a stream request now gets 429, and no
+        # generator is handed out to render against.
+        second = limited.handle(
+            Request(
+                method="POST",
+                path="/v1/speak/stream",
+                body=json.dumps({"voice": "Alice", "text": "Hi."}).encode(),
+            )
+        )
+        assert second.status == 429
+        assert second.stream is None

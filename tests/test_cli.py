@@ -588,6 +588,77 @@ def test_cli_analyze_json_includes_quality(tmp_path, capsys):
     assert printed["quality"]["verdict"] == "excellent"
 
 
+def test_cli_speak_stream_flag(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    capsys.readouterr()
+    out_path = tmp_path / "streamed.wav"
+    assert (
+        main(
+            [
+                "speak",
+                str(profile_path),
+                (
+                    "Hello world, this is voice cloning on Mars, and the red planet sings in a low voice. "
+                    "Can you hear me now, calling from the far side of the crater? "
+                    "The dust storm is coming, so we had better finish this broadcast soon, "
+                    "before the signal fades completely."
+                ),
+                "--out",
+                str(out_path),
+                "--stream",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "chunk 1/2:" in out
+    assert "chunk 2/2:" in out
+    assert "Streamed in sentence-sized chunks" in out
+    assert "Similarity to reference voice:" in out
+    assert out_path.exists()
+    assert out_path.stat().st_size > 1000
+
+
+def test_cli_speak_stream_rejects_effects_and_ssml(tmp_path, capsys):
+    reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
+    profile_path = tmp_path / "bob.json"
+    assert main(["analyze", reference, "--name", "bob", "--save", str(profile_path)]) == 0
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "speak",
+                str(profile_path),
+                "Hello world.",
+                "--out",
+                str(tmp_path / "x.wav"),
+                "--stream",
+                "--effect",
+                "echo",
+            ]
+        )
+        == 2
+    )
+    assert "cannot be combined with --effect" in capsys.readouterr().err
+    assert (
+        main(
+            [
+                "speak",
+                str(profile_path),
+                "Hello world.",
+                "--out",
+                str(tmp_path / "x.wav"),
+                "--stream",
+                "--ssml",
+            ]
+        )
+        == 2
+    )
+    assert "does not support --ssml" in capsys.readouterr().err
+
+
 def test_cli_speak_style_flag(tmp_path, capsys):
     reference = _sample_wav(tmp_path, SPEAKER_B, 1, "b1.wav")
     profile_path = tmp_path / "bob.json"

@@ -4,6 +4,8 @@ import argparse
 import json
 import sys
 
+import numpy as np
+
 from voice_studio import __version__
 from voice_studio.analyze import (
     SpeakerProfile,
@@ -20,7 +22,7 @@ from voice_studio.batch import (
     write_result_json,
 )
 from voice_studio.bundle import BundleError, export_bundle, import_bundle
-from voice_studio.clone import VoiceModel, clone_voice, describe_model
+from voice_studio.clone import VoiceModel, clone_voice, describe_model, measure_voice
 from voice_studio.dialogue import parse_dialogue_script, render_dialogue
 from voice_studio.effects import parse_effects
 from voice_studio.embedding import cosine_similarity, embed_samples
@@ -64,8 +66,8 @@ from voice_studio.server import (
     resolve_token,
     serve,
 )
-from voice_studio.style import STYLES, list_styles
-from voice_studio.tts import speak
+from voice_studio.style import STYLES, list_styles, parse_style
+from voice_studio.tts import normalize_text, speak
 from voice_studio.vad import detect_speech, extract_speech, speech_ratio
 from voice_studio.verify import (
     DEFAULT_VERIFY_THRESHOLD,
@@ -180,6 +182,11 @@ def build_parser() -> argparse.ArgumentParser:
     speak.add_argument(
         "--lexicon",
         help="Pronunciation lexicon JSON file (word -> spoken spelling).",
+    )
+    speak.add_argument(
+        "--stream",
+        action="store_true",
+        help="Render sentence by sentence, reporting each chunk as it lands.",
     )
     speak.add_argument(
         "--effect",
@@ -755,6 +762,16 @@ def _speak(args: argparse.Namespace) -> int:
     lexicon = _load_lexicon_arg(args.lexicon)
     if args.lexicon is not None and lexicon is None:
         return 2
+    if args.stream and args.effect:
+        print(
+            "error: --stream cannot be combined with --effect "
+            "(effects need the whole utterance; apply them afterwards)",
+            file=sys.stderr,
+        )
+        return 2
+    if args.stream and args.ssml:
+        print("error: --stream does not support --ssml yet", file=sys.stderr)
+        return 2
     try:
         effects = parse_effects(args.effect)
     except (ValueError, TypeError) as exc:
@@ -762,30 +779,68 @@ def _speak(args: argparse.Namespace) -> int:
         return 2
     model = VoiceModel.from_profile(profile)
     try:
-        result = speak(
-            args.text,
-            model,
-            seed=args.seed,
-            style=args.style,
-            ssml=args.ssml,
-            lexicon=lexicon,
-            effects=effects,
-        )
+        if args.stream:
+            # Render chunk by chunk, reporting each one as it lands,
+            # then measure the assembled audio like speak() does.
+            from voice_studio.stream import iter_speech_chunks, split_text_chunks
+
+            normalised = normalize_text(args.text, lexicon=lexicon)
+            expected = split_text_chunks(normalised)
+            parts: list[np.ndarray] = []
+            for chunk in iter_speech_chunks(
+                normalised,
+                model,
+                seed=args.seed,
+                style=args.style,
+                lexicon=lexicon,
+            ):
+                parts.append(chunk.samples)
+                print(
+                    f"chunk {chunk.index + 1}/{len(expected)}: "
+                    f"{chunk.duration_s:.2f}s, {chunk.text!r}"
+                )
+            samples = np.concatenate(parts).astype(np.float32)
+            mean_f0, _ = measure_voice(samples, TARGET_SAMPLE_RATE)
+            similarity = float(
+                cosine_similarity(embed_samples(samples, TARGET_SAMPLE_RATE), model.embedding)
+            )
+            text, n_words = normalised, len(normalised.split())
+            duration_s = len(samples) / TARGET_SAMPLE_RATE
+            style_name, effect_names = parse_style(args.style).name, ()
+            ssml_flag = False
+        else:
+            result = speak(
+                args.text,
+                model,
+                seed=args.seed,
+                style=args.style,
+                ssml=args.ssml,
+                lexicon=lexicon,
+                effects=effects,
+            )
+            samples = result.samples
+            text, n_words = result.text, result.n_words
+            duration_s = result.duration_s
+            mean_f0, similarity = result.mean_f0, result.similarity
+            style_name, effect_names = result.style, result.effects
+            ssml_flag = args.ssml
     except (ValueError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    write_wav(args.out, result.samples, TARGET_SAMPLE_RATE)
+    write_wav(args.out, samples, TARGET_SAMPLE_RATE)
     print(describe_model(model))
-    print(f"Speaking ({result.n_words} words, {result.duration_s:.1f}s): {result.text!r}")
-    if args.ssml:
+    print(f"Speaking ({n_words} words, {duration_s:.1f}s): {text!r}")
+    if ssml_flag:
         print("SSML markup parsed (break, emphasis, prosody, say-as).")
+    if args.stream:
+        print("Streamed in sentence-sized chunks (first chunk rendered first).")
     if lexicon is not None and len(lexicon) > 0:
         print(f"Pronunciation lexicon applied ({len(lexicon)} entries).")
-    if result.effects:
-        print(f"Audio effects applied: {', '.join(result.effects)}.")
-    print(f"Style: {result.style}")
-    print(f"Pitch: {result.mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
-    print(f"Similarity to reference voice: {result.similarity:.3f}")
+    if effect_names:
+        print(f"Audio effects applied: {', '.join(effect_names)}.")
+    print(f"Style: {style_name}")
+    print(f"Pitch: {mean_f0:.0f} Hz (target {model.mean_f0:.0f} Hz)")
+    print(f"Similarity to reference voice: {similarity:.3f}")
     print(f"Spoken audio written to {args.out}")
     return 0
 

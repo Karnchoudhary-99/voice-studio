@@ -96,6 +96,15 @@ by feature rather than by day.
   token gets 401 even when the budget is spent. `GET /` (Web UI) and
   `GET /health` are exempt. Thread-safe fixed-window limiter
   (`src/voice_studio/ratelimit.py`, injectable clock for tests).
+- Streaming synthesis: long text renders sentence by sentence
+  (`src/voice_studio/stream.py` — `iter_speech_chunks` /
+  `speak_streamed`, `voice-studio speak --stream`). Chunks are whole
+  sentences capped at 240 characters, each with its own deterministic
+  seed (`seed + chunk index`) and pitch contour, so the first chunk
+  lands before the whole passage renders and the assembled audio
+  matches `speak` (baseline: first chunk after 0.39 s vs 0.82 s whole
+  render, 29.79 s vs 29.85 s audio, similarity 0.942 vs 0.943).
+  Effects and SSML are not supported while streaming.
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

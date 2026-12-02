@@ -21,7 +21,7 @@ def test_defaults_are_sane():
     config = Config()
     assert config.host == "127.0.0.1"
     assert config.port == 8000
-    assert config.workers == 1
+    assert config.workers is None
     assert config.default_voice is None
     assert config.default_style is None
     assert config.rate_limit is None
@@ -47,9 +47,9 @@ def test_unset_optionals_are_omitted_from_file(tmp_path):
     data = json.loads(path.read_text())
     assert "default_voice" not in data
     assert "rate_limit" not in data
+    assert "workers" not in data
     assert data["host"] == "127.0.0.1"
     assert data["port"] == 8000
-    assert data["workers"] == 1
 
 
 def test_malformed_json_is_rejected(tmp_path):

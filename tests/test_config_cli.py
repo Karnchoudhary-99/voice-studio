@@ -43,9 +43,9 @@ def test_config_list_shows_defaults(home, capsys):
     out = capsys.readouterr().out
     assert str(_config_file(home)) in out
     assert "default_voice = (not set)" in out
+    assert "workers = (not set)" in out
     assert "host = 127.0.0.1" in out
     assert "port = 8000" in out
-    assert "workers = 1" in out
 
 
 def test_config_set_get_unset_round_trip(home, capsys):

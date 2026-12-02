@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 
 import numpy as np
@@ -29,6 +30,8 @@ from voice_studio.config import (
     Config,
     ConfigError,
     default_config_path,
+    effective_eval_history_path,
+    effective_lexicon_path,
     effective_library_dir,
     load_config,
     save_config,
@@ -46,19 +49,13 @@ from voice_studio.eval import (
 )
 from voice_studio.eval_history import (
     append_run,
-    default_history_path,
     find_regressions,
     format_history,
     load_runs,
     run_from_report,
     summarize_trend,
 )
-from voice_studio.lexicon import (
-    Lexicon,
-    default_lexicon_path,
-    load_lexicon,
-    save_lexicon,
-)
+from voice_studio.lexicon import Lexicon, load_lexicon, save_lexicon
 from voice_studio.library import VoiceLibrary, describe_entry
 from voice_studio.matrix import (
     DEFAULT_MATRIX_THRESHOLD,
@@ -71,8 +68,7 @@ from voice_studio.prosody import extract_prosody, speak_with_prosody
 from voice_studio.quality import assess_file
 from voice_studio.repl import run_repl
 from voice_studio.server import (
-    DEFAULT_HOST,
-    DEFAULT_PORT,
+    RATE_LIMIT_ENV_VAR,
     resolve_rate_limit,
     resolve_token,
     serve,
@@ -406,8 +402,17 @@ def build_parser() -> argparse.ArgumentParser:
     serve_cmd = subparsers.add_parser(
         "serve", help="Serve the studio as a JSON HTTP API (default 127.0.0.1:8000)."
     )
-    serve_cmd.add_argument("--host", default=DEFAULT_HOST, help="Bind host (default 127.0.0.1).")
-    serve_cmd.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port (default 8000).")
+    serve_cmd.add_argument(
+        "--host",
+        default=None,
+        help="Bind host (default: the configured host, else 127.0.0.1).",
+    )
+    serve_cmd.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="Port (default: the configured port, else 8000).",
+    )
     serve_cmd.add_argument(
         "--token",
         default=None,
@@ -418,14 +423,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--token-file",
         default=None,
         help="Read the API token from this file (first line, stripped) — "
-        "an alternative to --token that keeps the secret out of argv.",
+        "an alternative to --token that keeps the secret out of argv "
+        "(or the configured token_file).",
     )
     serve_cmd.add_argument(
         "--rate-limit",
         type=int,
         default=None,
         help="Cap /v1/* requests per minute per key (default 120, 0 disables; "
-        "or set VOICE_STUDIO_RATE_LIMIT). Over the budget the API answers 429.",
+        "or set VOICE_STUDIO_RATE_LIMIT, or the configured rate_limit). "
+        "Over the budget the API answers 429.",
     )
 
     batch_cmd = subparsers.add_parser(
@@ -446,7 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Run independent tasks concurrently on N threads (1..16; "
-        'overrides the job file\'s "workers" key, default 1).',
+        'overrides the configured workers and the job file\'s "workers" key).',
     )
     batch_cmd.add_argument("--report", help="Write a Markdown report of the run to this path.")
     batch_cmd.add_argument(
@@ -995,7 +1002,10 @@ def _narrate(args: argparse.Namespace) -> int:
 
 
 def _lexicon_path(args: argparse.Namespace) -> str:
-    return args.path or str(default_lexicon_path())
+    config = _load_config_or_none()
+    if config is None:
+        raise SystemExit(2)
+    return args.path or str(effective_lexicon_path(config))
 
 
 def _load_lexicon_arg(path: str | None) -> Lexicon | None:
@@ -1247,7 +1257,10 @@ def _eval(args: argparse.Namespace) -> int:
             handle.write(format_report(report))
         print(f"Report written to {args.report}")
     if args.record:
-        history_path = args.history or default_history_path()
+        config = _load_config_or_none()
+        if config is None:
+            return 2
+        history_path = args.history or effective_eval_history_path(config)
         previous = load_runs(history_path)
         run = run_from_report(report, label=args.label)
         append_run(history_path, run)
@@ -1264,7 +1277,10 @@ def _eval(args: argparse.Namespace) -> int:
 
 
 def _eval_history(args: argparse.Namespace) -> int:
-    history_path = args.history or default_history_path()
+    config = _load_config_or_none()
+    if config is None:
+        return 2
+    history_path = args.history or effective_eval_history_path(config)
     try:
         runs = load_runs(history_path)
     except ValueError as exc:
@@ -1294,8 +1310,14 @@ def _batch(args: argparse.Namespace) -> int:
         status = "ok" if result.ok else result.status
         print(f"[{result.index}] {result.kind}: {status} — {result.summary or result.error}")
 
+    # --workers wins, then the config file, then the job file (None
+    # lets run_batch fall back to the job's own "workers" key).
+    config = _load_config_or_none()
+    if config is None:
+        return 2
+    requested = args.workers if args.workers is not None else config.workers
     try:
-        workers = validate_workers(args.workers) if args.workers is not None else None
+        workers = validate_workers(requested) if requested is not None else None
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -1313,13 +1335,17 @@ def _batch(args: argparse.Namespace) -> int:
 
 
 def _serve(args: argparse.Namespace) -> int:
+    config = _load_config_or_none()
+    if config is None:
+        return 2
+    token_file = args.token_file or config.token_file
     token = args.token
-    if args.token_file is not None:
+    if token_file is not None:
         if token is not None:
             print("error: --token and --token-file cannot be combined", file=sys.stderr)
             return 2
         try:
-            with open(args.token_file, encoding="utf-8") as handle:
+            with open(token_file, encoding="utf-8") as handle:
                 token = handle.readline().strip()
         except OSError as exc:
             print(f"error: cannot read --token-file: {exc}", file=sys.stderr)
@@ -1327,14 +1353,18 @@ def _serve(args: argparse.Namespace) -> int:
         if not token:
             print("error: --token-file is empty", file=sys.stderr)
             return 2
+    # Flag wins, then the environment, then the config file, then 120.
+    rate_limit_flag = args.rate_limit
+    if rate_limit_flag is None and RATE_LIMIT_ENV_VAR not in os.environ:
+        rate_limit_flag = config.rate_limit
     try:
-        rate_limit = resolve_rate_limit(args.rate_limit)
+        rate_limit = resolve_rate_limit(rate_limit_flag)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     serve(
-        host=args.host,
-        port=args.port,
+        host=args.host or config.host,
+        port=args.port if args.port is not None else config.port,
         library=_library(args),
         token=resolve_token(token),
         rate_limit=rate_limit,

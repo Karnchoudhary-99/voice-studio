@@ -57,6 +57,7 @@ _OPTIONAL_FIELDS = {
     "eval_history_path",
     "rate_limit",
     "token_file",
+    "workers",
 }
 
 
@@ -91,9 +92,9 @@ class Config:
     """The studio's remembered defaults.
 
     ``None`` on an optional field means "not configured — fall back
-    to the environment or the built-in default". ``host``/``port``/
-    ``workers`` always have a value, so they read as the effective
-    default even when the file never mentions them.
+    to the environment or the built-in default". ``host`` and ``port``
+    always have a value, so they read as the effective default even
+    when the file never mentions them.
     """
 
     default_voice: str | None = None
@@ -105,7 +106,7 @@ class Config:
     port: int = 8000
     rate_limit: int | None = None
     token_file: str | None = None
-    workers: int = 1
+    workers: int | None = None
 
     def __post_init__(self) -> None:
         if self.default_voice is not None:
@@ -129,7 +130,8 @@ class Config:
             self.rate_limit = _validate_int("rate_limit", self.rate_limit, 0, 100000)
         if self.token_file is not None:
             self.token_file = _validate_str("token_file", self.token_file)
-        self.workers = _validate_int("workers", self.workers, 1, 16)
+        if self.workers is not None:
+            self.workers = _validate_int("workers", self.workers, 1, 16)
 
     def to_dict(self) -> dict:
         """Serialise, omitting unset optional fields for a tidy file."""
@@ -269,5 +271,5 @@ CONFIG_HELP: dict[str, str] = {
     "port": "Port `serve` binds to",
     "rate_limit": "Requests/minute per key for `serve` (empty = server default 120)",
     "token_file": "File holding the API token `serve` requires",
-    "workers": "Threads `batch` runs tasks on when --workers is omitted",
+    "workers": "Threads `batch` runs tasks on when --workers is omitted (empty = the job file's workers, else 1)",
 }

@@ -87,8 +87,9 @@ from voice_studio.matrix import DEFAULT_MATRIX_THRESHOLD, build_matrix_report
 from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.prosody import speak_with_prosody
 from voice_studio.ratelimit import DEFAULT_RATE_LIMIT, RateLimiter
+from voice_studio.stream import iter_speech_chunks
 from voice_studio.style import parse_style
-from voice_studio.tts import speak
+from voice_studio.tts import normalize_text, speak
 from voice_studio.verify import DEFAULT_VERIFY_THRESHOLD, verify_samples
 from voice_studio.webui import WEBUI_HTML
 
@@ -340,6 +341,8 @@ class VoiceStudioApi:
             return self._clone(request.json_body())
         if method == "POST" and path == "/v1/speak":
             return self._speak(request.json_body())
+        if method == "POST" and path == "/v1/speak/stream":
+            return self._speak_stream(request.json_body())
         if method == "POST" and path == "/v1/dialogue":
             return self._dialogue(request.json_body())
         if method == "POST" and path == "/v1/narrate":
@@ -589,6 +592,90 @@ class VoiceStudioApi:
                 "voice": describe_model(model),
             },
         )
+
+    def _speak_stream(self, data: dict) -> Response:
+        """Stream speech as newline-delimited JSON over chunked encoding.
+
+        Each line is one event: ``{"event": "chunk", ...}`` per
+        sentence-sized chunk (base64 WAV, index, timings, similarity),
+        then a final ``{"event": "done", ...}`` with the totals. The
+        text is normalised up front, so an unspeakable request fails
+        with a 400 before any chunk is sent — the generator itself
+        must never raise mid-stream, or the client would see a
+        truncated body after a 200. SSML and effects are refused:
+        streaming renders plain text only, like
+        :func:`voice_studio.stream.iter_speech_chunks`.
+        """
+        profile = self._profile_from_body(data)
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ApiError(400, "field 'text' must be a non-empty string")
+        seed = data.get("seed", 0)
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ApiError(400, "field 'seed' must be an integer")
+        style_name = data.get("style", "neutral")
+        if not isinstance(style_name, str):
+            raise ApiError(400, "field 'style' must be a style name string")
+        try:
+            style = parse_style(style_name)
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
+        if data.get("ssml", False):
+            raise ApiError(400, "field 'ssml' is not supported while streaming")
+        if data.get("effects"):
+            raise ApiError(400, "field 'effects' is not supported while streaming")
+        lexicon = None
+        if "lexicon" in data and data["lexicon"] is not None:
+            raw_lexicon = data["lexicon"]
+            if not isinstance(raw_lexicon, dict):
+                raise ApiError(400, "field 'lexicon' must be an object of word -> spelling")
+            try:
+                lexicon = Lexicon(entries=raw_lexicon)
+            except (ValueError, TypeError) as exc:
+                raise ApiError(400, f"field 'lexicon' is invalid: {exc}") from exc
+        # Fail fast: normalise now so a bad request is a 400, not a
+        # truncated 200 mid-stream. Normalisation is idempotent, so
+        # the streaming renderer normalising again is harmless.
+        normalised = normalize_text(text, lexicon=lexicon)
+        model = VoiceModel.from_profile(profile)
+
+        def events() -> Iterator[bytes]:
+            n_chunks = 0
+            total_s = 0.0
+            for chunk in iter_speech_chunks(
+                normalised, model, seed=seed, style=style, lexicon=lexicon
+            ):
+                n_chunks += 1
+                total_s += chunk.duration_s
+                yield (
+                    json.dumps(
+                        {
+                            "event": "chunk",
+                            "index": chunk.index,
+                            "text": chunk.text,
+                            "wav_base64": _wav_base64(chunk.samples, TARGET_SAMPLE_RATE),
+                            "sample_rate": TARGET_SAMPLE_RATE,
+                            "duration_s": round(chunk.duration_s, 3),
+                            "start_s": round(chunk.start_s, 3),
+                            "mean_f0": round(chunk.mean_f0, 1),
+                            "similarity": round(chunk.similarity, 3),
+                        }
+                    ).encode("utf-8")
+                    + b"\n"
+                )
+            yield (
+                json.dumps(
+                    {
+                        "event": "done",
+                        "chunks": n_chunks,
+                        "duration_s": round(total_s, 3),
+                        "voice": describe_model(model),
+                    }
+                ).encode("utf-8")
+                + b"\n"
+            )
+
+        return Response(200, stream=events(), content_type="application/x-ndjson")
 
     def _dialogue(self, data: dict) -> Response:
         script = data.get("script")

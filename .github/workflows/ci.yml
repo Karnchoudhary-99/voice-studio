@@ -58,3 +58,4 @@ jobs:
       - run: python examples/ratelimit_demo.py
       - run: python examples/vad_demo.py
       - run: python examples/stream_demo.py
+      - run: python examples/matrix_demo.py

@@ -667,3 +667,64 @@ def test_narrate_bad_options_are_400(api, tmp_path):
     )
     assert _call(api, "POST", "/v1/narrate", {"document": document, "seed": 1.5}).status == 400
     assert _call(api, "POST", "/v1/narrate", {"document": document, "srt": "yes"}).status == 400
+
+
+def _add_voice(api, tmp_path, spec, seed, name):
+    profile = _profile_dict(tmp_path, spec, seed, name)
+    response = _call(api, "POST", "/v1/voices", {"profile": profile})
+    assert response.status == 201, response.payload
+    return profile
+
+
+def test_matrix_empty_library(api):
+    response = _call(api, "GET", "/v1/voices/matrix")
+    assert response.status == 200
+    assert response.payload["voices"] == []
+    assert response.payload["clusters"] == []
+    assert response.payload["mean_similarity"] == 0.0
+
+
+def test_matrix_compares_library_voices(api, tmp_path):
+    _add_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    _add_voice(api, tmp_path, SPEAKER_A, 5, "alice-twin")
+    _add_voice(api, tmp_path, SPEAKER_B, 1, "bob")
+    response = _call(api, "GET", "/v1/voices/matrix")
+    assert response.status == 200
+    payload = response.payload
+    assert payload["voices"] == ["alice", "alice-twin", "bob"]
+    assert payload["matrix"]["alice"]["alice-twin"] > 0.9
+    assert payload["matrix"]["alice"]["bob"] < 0.8
+    assert payload["clusters"] == [["alice", "alice-twin"]]
+    assert payload["nearest_neighbours"]["alice"][0][0] == "alice-twin"
+
+
+def test_matrix_threshold_query_param(api, tmp_path):
+    _add_voice(api, tmp_path, SPEAKER_A, 1, "alice")
+    _add_voice(api, tmp_path, SPEAKER_A, 5, "alice-twin")
+    response = api.handle(
+        Request(method="GET", path="/v1/voices/matrix", query={"threshold": "0.999"})
+    )
+    assert response.status == 200
+    assert response.payload["clusters"] == []
+    assert response.payload["threshold"] == 0.999
+
+
+def test_matrix_bad_threshold_is_400(api):
+    response = api.handle(
+        Request(method="GET", path="/v1/voices/matrix", query={"threshold": "2.0"})
+    )
+    assert response.status == 400
+    assert "threshold" in response.payload["error"]
+    response = api.handle(
+        Request(method="GET", path="/v1/voices/matrix", query={"threshold": "abc"})
+    )
+    assert response.status == 400
+
+
+def test_matrix_route_beats_voice_name_route(api):
+    # "matrix" must not be read as a voice name by /v1/voices/<name>.
+    response = _call(api, "GET", "/v1/voices/matrix")
+    assert response.status == 200
+    assert "voices" in response.payload
+    assert _call(api, "GET", "/v1/voices/matrix").status == 200
+    assert _call(api, "GET", "/v1/voices/nobody").status == 404

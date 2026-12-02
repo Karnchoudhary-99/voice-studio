@@ -924,3 +924,51 @@ def test_cli_narrate_missing_file_returns_error(tmp_path, capsys):
     out = tmp_path / "narration.wav"
     assert main(["--library", lib, "narrate", str(tmp_path / "nope.txt"), "--out", str(out)]) == 2
     assert "cannot read document" in capsys.readouterr().err
+
+
+def _matrix_library_dir(tmp_path):
+    lib_dir = tmp_path / "library"
+    lib = VoiceLibrary(lib_dir)
+    for spec, seed, name in [
+        (SPEAKER_A, 1, "alice"),
+        (SPEAKER_A, 5, "alice-twin"),
+        (SPEAKER_B, 1, "bob"),
+    ]:
+        path = _sample_wav(tmp_path, spec, seed, f"{name}.wav")
+        lib.add(analyze_reference(path, name=name).profile)
+    return str(lib_dir)
+
+
+def test_cli_matrix_text_report(tmp_path, capsys):
+    lib = _matrix_library_dir(tmp_path)
+    assert main(["--library", lib, "matrix"]) == 0
+    out = capsys.readouterr().out
+    assert "# Voice Similarity Matrix" in out
+    assert "alice-twin" in out
+    assert "## Duplicate clusters" in out
+    assert "alice, alice-twin" in out
+
+
+def test_cli_matrix_json_and_out(tmp_path, capsys):
+    lib = _matrix_library_dir(tmp_path)
+    assert main(["--library", lib, "matrix", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["voices"] == ["alice", "alice-twin", "bob"]
+    assert data["clusters"] == [["alice", "alice-twin"]]
+    out_path = tmp_path / "matrix.md"
+    assert main(["--library", lib, "matrix", "--out", str(out_path)]) == 0
+    assert "Voice Similarity Matrix" in out_path.read_text()
+    assert "Report written to" in capsys.readouterr().out
+
+
+def test_cli_matrix_empty_library(tmp_path, capsys):
+    lib_dir = tmp_path / "library"
+    VoiceLibrary(lib_dir)
+    assert main(["--library", str(lib_dir), "matrix"]) == 0
+    assert "library is empty" in capsys.readouterr().out
+
+
+def test_cli_matrix_bad_threshold_returns_error(tmp_path, capsys):
+    lib = _matrix_library_dir(tmp_path)
+    assert main(["--library", lib, "matrix", "--threshold", "2.0"]) == 2
+    assert "threshold must be in [0, 1]" in capsys.readouterr().err

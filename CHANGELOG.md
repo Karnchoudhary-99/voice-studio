@@ -105,6 +105,15 @@ by feature rather than by day.
   matches `speak` (baseline: first chunk after 0.39 s vs 0.82 s whole
   render, 29.79 s vs 29.85 s audio, similarity 0.942 vs 0.943).
   Effects and SSML are not supported while streaming.
+- Voice similarity matrix: every library voice compared against
+  every other (`src/voice_studio/matrix.py` — `similarity_matrix` /
+  `nearest_neighbours` / `find_clusters`, `voice-studio matrix`,
+  `GET /v1/voices/matrix?threshold=0.95`). Reports the full table,
+  each voice's nearest neighbours, and duplicate clusters via
+  union-find; baseline: alice ~ alice-twin 0.980, one cluster,
+  mean similarity 0.792. The server adapter now parses the query
+  string into `Request.query` — previously it was dropped, so a
+  `?threshold=` on a live server would have been silently ignored.
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

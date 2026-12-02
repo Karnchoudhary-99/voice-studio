@@ -54,6 +54,11 @@ from voice_studio.library import (
     default_library_dir,
     describe_entry,
 )
+from voice_studio.matrix import (
+    DEFAULT_MATRIX_THRESHOLD,
+    build_matrix_report,
+    format_matrix_report,
+)
 from voice_studio.morph import morph_profiles
 from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.prosody import extract_prosody, speak_with_prosody
@@ -376,6 +381,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_VERIFY_THRESHOLD,
         help=f"Identify only when the closest voice clears this (default {DEFAULT_VERIFY_THRESHOLD}).",
     )
+
+    matrix = subparsers.add_parser(
+        "matrix", help="Compare every library voice against every other."
+    )
+    matrix.add_argument(
+        "--threshold",
+        type=float,
+        default=DEFAULT_MATRIX_THRESHOLD,
+        help=f"Similarity at or above which voices cluster as duplicates (default {DEFAULT_MATRIX_THRESHOLD}).",
+    )
+    matrix.add_argument(
+        "--json", action="store_true", help="Print the report as JSON instead of text."
+    )
+    matrix.add_argument("--out", help="Write the Markdown report to this file instead of stdout.")
 
     serve_cmd = subparsers.add_parser(
         "serve", help="Serve the studio as a JSON HTTP API (default 127.0.0.1:8000)."
@@ -1126,6 +1145,26 @@ def _morph(args: argparse.Namespace) -> int:
     return 0
 
 
+def _matrix(args: argparse.Namespace) -> int:
+    library = _library(args)
+    try:
+        report = build_matrix_report(library, threshold=args.threshold)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(report.to_json())
+        return 0
+    text = format_matrix_report(report)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        print(f"Report written to {args.out}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def _identify(args: argparse.Namespace) -> int:
     library = _library(args)
     entries = library.list_voices()
@@ -1495,6 +1534,8 @@ def main(argv=None) -> int:
         return _morph(args)
     if args.command == "identify":
         return _identify(args)
+    if args.command == "matrix":
+        return _matrix(args)
     if args.command == "serve":
         return _serve(args)
     if args.command == "batch":

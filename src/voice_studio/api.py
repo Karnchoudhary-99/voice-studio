@@ -8,6 +8,8 @@ can be driven from another process, a web page, or a curl tour:
   :mod:`voice_studio.webui`).
 - ``GET /v1/voices`` — list the cloned voices in the library.
 - ``GET /v1/voices/<name>`` — one voice's speaker profile.
+- ``GET /v1/voices/matrix`` — pairwise similarity matrix of the
+  library (``?threshold=0.95`` sets the duplicate-cluster threshold).
 - ``POST /v1/voices`` — add a speaker profile to the library.
 - ``DELETE /v1/voices/<name>`` — remove a voice from the library.
 - ``POST /v1/analyze`` — analyse a reference clip into a profile.
@@ -80,6 +82,7 @@ from voice_studio.embedding import cosine_similarity, embed_samples
 from voice_studio.eval import evaluate_audio
 from voice_studio.lexicon import Lexicon
 from voice_studio.library import VoiceLibrary, default_library_dir, describe_entry
+from voice_studio.matrix import DEFAULT_MATRIX_THRESHOLD, build_matrix_report
 from voice_studio.narration import parse_narration_document, render_narration, to_srt
 from voice_studio.prosody import speak_with_prosody
 from voice_studio.ratelimit import DEFAULT_RATE_LIMIT, RateLimiter
@@ -308,6 +311,10 @@ class VoiceStudioApi:
             return self._list_voices()
         if method == "POST" and path == "/v1/voices":
             return self._add_voice(request.json_body())
+        # The matrix route must come before the generic /v1/voices/<name>
+        # route below, or "matrix" would be read as a voice name.
+        if method == "GET" and path == "/v1/voices/matrix":
+            return self._matrix(request)
         if method == "GET" and path.startswith("/v1/voices/"):
             return self._get_voice(path[len("/v1/voices/") :])
         if method == "DELETE" and path.startswith("/v1/voices/"):
@@ -347,6 +354,19 @@ class VoiceStudioApi:
             for entry in self.library.list_voices()
         ]
         return Response(200, {"voices": voices})
+
+    def _matrix(self, request: Request) -> Response:
+        raw_threshold = request.query.get("threshold")
+        if raw_threshold is None:
+            threshold = DEFAULT_MATRIX_THRESHOLD
+        else:
+            try:
+                threshold = float(raw_threshold)
+            except ValueError:
+                raise ApiError(400, f"threshold must be a number, got {raw_threshold!r}") from None
+            if not 0.0 <= threshold <= 1.0:
+                raise ApiError(400, f"threshold must be in [0, 1], got {threshold}")
+        return Response(200, build_matrix_report(self.library, threshold).to_dict())
 
     def _get_voice(self, name: str) -> Response:
         try:

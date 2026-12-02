@@ -182,8 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
     speak.add_argument("--voice", help="Use a voice from the library by name instead of a file.")
     speak.add_argument(
         "--style",
-        default="neutral",
-        help="Speaking style: neutral, happy, excited, sad, angry or calm (default neutral).",
+        default=None,
+        help="Speaking style: neutral, happy, excited, sad, angry or calm "
+        "(default: the configured default_style, else neutral).",
     )
     speak.add_argument(
         "--ssml",
@@ -753,6 +754,17 @@ def _profile_from_args(args: argparse.Namespace) -> SpeakerProfile | None:
         except (OSError, ValueError, KeyError) as exc:
             print(f"error: cannot load profile {args.profile!r}: {exc}", file=sys.stderr)
             return None
+    # Last resort: the configured default voice, so `speak` works with
+    # no profile file and no --voice once a default is remembered.
+    config = _load_config_or_none()
+    if config is None:
+        return None
+    if config.default_voice:
+        try:
+            return _library(args).get(config.default_voice).profile
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return None
     print("error: give a profile file or --voice <name>", file=sys.stderr)
     return None
 
@@ -804,6 +816,22 @@ def _speak(args: argparse.Namespace) -> int:
     lexicon = _load_lexicon_arg(args.lexicon)
     if args.lexicon is not None and lexicon is None:
         return 2
+    # Configured defaults apply only where a flag was omitted, so an
+    # explicit --style and --lexicon never consult the config file.
+    style = args.style
+    if style is None or (lexicon is None and args.lexicon is None):
+        config = _load_config_or_none()
+        if config is None:
+            return 2
+        if style is None:
+            style = config.default_style or "neutral"
+        # A configured lexicon applies when --lexicon is omitted; a
+        # missing default lexicon file is not an error (the `lexicon`
+        # command owns it).
+        if lexicon is None and args.lexicon is None and config.lexicon_path is not None:
+            lexicon = _load_lexicon_arg(config.lexicon_path)
+            if lexicon is None:
+                return 2
     if args.stream and args.effect:
         print(
             "error: --stream cannot be combined with --effect "
@@ -833,7 +861,7 @@ def _speak(args: argparse.Namespace) -> int:
                 normalised,
                 model,
                 seed=args.seed,
-                style=args.style,
+                style=style,
                 lexicon=lexicon,
             ):
                 parts.append(chunk.samples)
@@ -848,14 +876,14 @@ def _speak(args: argparse.Namespace) -> int:
             )
             text, n_words = normalised, len(normalised.split())
             duration_s = len(samples) / TARGET_SAMPLE_RATE
-            style_name, effect_names = parse_style(args.style).name, ()
+            style_name, effect_names = parse_style(style).name, ()
             ssml_flag = False
         else:
             result = speak(
                 args.text,
                 model,
                 seed=args.seed,
-                style=args.style,
+                style=style,
                 ssml=args.ssml,
                 lexicon=lexicon,
                 effects=effects,

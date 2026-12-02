@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 from voice_studio.api import MAX_BODY_BYTES, Request, VoiceStudioApi
 from voice_studio.library import VoiceLibrary, default_library_dir
@@ -79,7 +80,13 @@ class _ApiRequestHandler(BaseHTTPRequestHandler):
             self._send_json(413, {"error": "request body too large"})
             return
         body = self.rfile.read(length) if length else b""
-        path = self.path.split("?", 1)[0]
+        # The query string is parsed (first value wins) and handed to
+        # the pure handler — endpoints such as /v1/voices/matrix read
+        # their parameters from it, so dropping it would silently
+        # ignore ?threshold=... on a live server.
+        split = urlsplit(self.path)
+        path = split.path
+        query = {key: values[0] for key, values in parse_qs(split.query).items()}
         # Only the Authorization header crosses into the pure handler,
         # lower-cased to match Request.bearer_token()'s lookup; the
         # rest of the wire headers stay the adapter's business.
@@ -91,6 +98,7 @@ class _ApiRequestHandler(BaseHTTPRequestHandler):
             method=method,
             path=path,
             body=body,
+            query=query,
             headers=headers,
             client=self.client_address[0],
         )

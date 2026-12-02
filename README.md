@@ -19,6 +19,7 @@ reference recording, then speak any text in that voice.
 - [x] HTTP API (JSON endpoints + `voice-studio serve`)
 - [x] Batch processing (job files: speak/clone/analyze/evaluate, reports)
 - [x] Batch identify / matrix / quality tasks (rank a clip, audit the library, gate bad references — each with Markdown reports)
+- [x] Streaming synthesis over HTTP (`POST /v1/speak/stream` — NDJSON chunks over chunked transfer encoding) + speaker identification over HTTP (`POST /v1/identify`)
 - [x] Parallel batch execution (job-file `workers` / `--workers N`, task-ordered results)
 - [x] Portable voice bundles (`.voice` ZIP: profile + references, checksum-verified import)
 - [x] Interactive REPL (`voice-studio repl`: list/analyze/speak/clone/compare, scripted + EOF-safe)
@@ -962,10 +963,12 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 | POST | `/v1/compare` | `{"wav_a_base64": "...", "wav_b_base64": "..."}` → similarity + verdict |
 | POST | `/v1/clone` | `{"voice": "alice"` or `"profile": {...}`, `"wav_base64": "..."}` → cloned WAV + measurements |
 | POST | `/v1/speak` | `{"voice": "alice", "text": "Hello from Mars."}` → spoken WAV + measurements; optional `"style"`, `"ssml"`, `"lexicon"` (word -> spelling), `"effects"` (echo/reverb/fade/loudness) and `"prosody"` (base64 WAV) |
+| POST | `/v1/speak/stream` | `{"voice": "alice", "text": "Long passage..."}` → NDJSON over chunked transfer encoding: one `{"event": "chunk", "index", "text", "wav_base64", ...}` per sentence-sized chunk, then `{"event": "done", "chunks", "duration_s"}`; same `"style"`/`"seed"`/`"lexicon"` options as `/v1/speak`, but no `"ssml"` or `"effects"` (streaming renders plain text only) |
 | POST | `/v1/dialogue` | `{"script": "[alice] Hello.\n[bob] Hi.", "gap_s": 0.4}` → joined dialogue WAV + per-turn report; optional `"crossfade_ms"` and `"seed"` |
 | POST | `/v1/narrate` | `{"document": "# Mars Log\n\n## Chapter One: Arrival\nThe dome lights came on.", "srt": true}` → joined narration WAV + per-chapter report + SRT captions; optional `"seed"`, `"chapter_gap_s"`, `"paragraph_gap_s"`, `"default_voice"` |
 | POST | `/v1/evaluate` | `{"voice": "alice", "wav_base64": "..."}` → the four evaluation axes |
 | POST | `/v1/verify` | `{"voice": "alice", "wav_base64": "...", "threshold": 0.85}` → similarity, threshold, accepted |
+| POST | `/v1/identify` | `{"wav_base64": "...", "threshold": 0.85, "top_n": 3}` → the clip ranked against every library voice (`"best"`, `"ranked"`, `"identified"`); no `"voice"` needed — that is the point |
 
 Errors are JSON too (`{"error": "..."}`) with 400 for bad input,
 404 for an unknown voice or route, and 409 for a duplicate voice.

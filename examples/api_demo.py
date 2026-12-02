@@ -108,16 +108,14 @@ def main() -> int:
             for line in b"".join(stream_response.stream).decode("utf-8").strip().split("\n")
         ]
         stream_chunks = [e for e in stream_events if e["event"] == "chunk"]
-        stream_done = [e for e in stream_events if e["event"] == "done"][0]
+        stream_done = next(e for e in stream_events if e["event"] == "done")
         print(
             f"POST /v1/speak/stream: {len(stream_chunks)} chunk(s), "
             f"{stream_done['duration_s']:.1f}s total, first chunk "
             f"similarity {stream_chunks[0]['similarity']:.3f}"
         )
 
-        identified = _call(
-            api, "POST", "/v1/identify", {"wav_base64": _wav_b64(SPEAKER_A, seed=5)}
-        )
+        identified = _call(api, "POST", "/v1/identify", {"wav_base64": _wav_b64(SPEAKER_A, seed=5)})
         print(
             f"POST /v1/identify: best {identified['best']['voice']!r} at "
             f"{identified['best']['similarity']:.3f} — "

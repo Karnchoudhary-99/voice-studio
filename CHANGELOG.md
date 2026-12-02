@@ -135,6 +135,23 @@ by feature rather than by day.
   (`json_out`); `quality` scores a reference before cloning and
   fails the batch when the verdict is `poor`. The batch demo now
   runs one task of each new type.
+- Streaming synthesis over HTTP (`POST /v1/speak/stream`,
+  `src/voice_studio/api.py` + `src/voice_studio/server.py`): the
+  same sentence-sized chunks as `iter_speech_chunks`, delivered as
+  NDJSON events (`chunk` per sentence with base64 WAV, then `done`
+  with totals) over chunked transfer encoding — the first chunk
+  reaches the client before the last sentence renders. The pure
+  handler gains a lazy `Response.stream`; the server adapter frames
+  and flushes each chunk as it arrives. Bad requests still fail
+  with a 400 before streaming starts (the text is normalised up
+  front), and auth (401) / rate limiting (429) run before any audio
+  is rendered. SSML and effects are refused while streaming.
+- Speaker identification over HTTP (`POST /v1/identify`): an
+  uploaded clip ranked against every library voice (`best`,
+  `ranked`, `identified`, threshold default 0.85, `top_n` caps the
+  ranking). The API demo and the live curl tour (`examples/api.sh`)
+  now exercise both new endpoints; the tour was verified against a
+  real server (streamed 1 chunk, 14.7 s; identified alice at 1.0).
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

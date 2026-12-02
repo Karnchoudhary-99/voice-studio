@@ -49,9 +49,7 @@ def _read_stream(response):
 
 class TestEncodeChunked:
     def test_frames_each_chunk(self):
-        assert encode_chunked([b"hello", b"world"]) == (
-            b"5\r\nhello\r\n5\r\nworld\r\n0\r\n\r\n"
-        )
+        assert encode_chunked([b"hello", b"world"]) == (b"5\r\nhello\r\n5\r\nworld\r\n0\r\n\r\n")
 
     def test_hex_sizes(self):
         assert encode_chunked([b"x" * 255]) == b"ff\r\n" + b"x" * 255 + b"\r\n0\r\n\r\n"
@@ -117,15 +115,18 @@ class TestSpeakStream:
 
     def test_stream_rejects_bad_requests(self, api):
         assert _call(api, "POST", "/v1/speak/stream", {"voice": "Alice"}).status == 400
-        assert _call(
-            api, "POST", "/v1/speak/stream", {"voice": "Alice", "text": "   "}
-        ).status == 400
-        assert _call(
-            api, "POST", "/v1/speak/stream", {"voice": "Alice", "text": "###"}
-        ).status == 400
-        assert _call(
-            api, "POST", "/v1/speak/stream", {"voice": "Alice", "text": "Hi.", "seed": "x"}
-        ).status == 400
+        assert (
+            _call(api, "POST", "/v1/speak/stream", {"voice": "Alice", "text": "   "}).status == 400
+        )
+        assert (
+            _call(api, "POST", "/v1/speak/stream", {"voice": "Alice", "text": "###"}).status == 400
+        )
+        assert (
+            _call(
+                api, "POST", "/v1/speak/stream", {"voice": "Alice", "text": "Hi.", "seed": "x"}
+            ).status
+            == 400
+        )
         assert _call(
             api, "POST", "/v1/speak/stream", {"voice": "Nobody", "text": "Hi."}
         ).status in (400, 404)
@@ -187,9 +188,7 @@ class TestIdentifyEndpoint:
 
     def test_unknown_speaker_below_threshold(self, api):
         clip = _wav_b64(synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=2, sample_rate=SR))
-        response = _call(
-            api, "POST", "/v1/identify", {"wav_base64": clip, "threshold": 0.999}
-        )
+        response = _call(api, "POST", "/v1/identify", {"wav_base64": clip, "threshold": 0.999})
         assert response.status == 200
         assert response.payload["identified"] is False
         assert response.payload["best"]["voice"] == "Alice"
@@ -203,13 +202,9 @@ class TestIdentifyEndpoint:
         assert _call(api, "POST", "/v1/identify", {}).status == 400
         clip = _wav_b64(synthesize_utterance(SPEAKER_A, duration_s=3.0, seed=2, sample_rate=SR))
         assert (
-            _call(api, "POST", "/v1/identify", {"wav_base64": clip, "threshold": 1.5}).status
-            == 400
+            _call(api, "POST", "/v1/identify", {"wav_base64": clip, "threshold": 1.5}).status == 400
         )
-        assert (
-            _call(api, "POST", "/v1/identify", {"wav_base64": clip, "top_n": 0}).status
-            == 400
-        )
+        assert _call(api, "POST", "/v1/identify", {"wav_base64": clip, "top_n": 0}).status == 400
 
 
 class TestStreamingAuthAndLimits:
@@ -236,9 +231,7 @@ class TestStreamingAuthAndLimits:
         from voice_studio.ratelimit import RateLimiter
 
         limiter = RateLimiter(1, window_seconds=60.0, clock=lambda: 5000.0)
-        limited = VoiceStudioApi(
-            VoiceLibrary(tmp_path / "library"), rate_limiter=limiter
-        )
+        limited = VoiceStudioApi(VoiceLibrary(tmp_path / "library"), rate_limiter=limiter)
         first = limited.handle(Request(method="GET", path="/v1/voices"))
         assert first.status == 200
         # The budget is spent: a stream request now gets 429, and no

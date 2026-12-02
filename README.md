@@ -38,6 +38,7 @@ reference recording, then speak any text in that voice.
 - [x] API token authentication (Bearer token on `/v1/*` — `--token` / `--token-file` / `VOICE_STUDIO_TOKEN`, Web UI token box)
 - [x] API rate limiting (120 requests/minute per key on `/v1/*` — `--rate-limit` / `VOICE_STUDIO_RATE_LIMIT`, 429 + `Retry-After`; auth still answers 401 first, `GET /` + `GET /health` exempt)
 - [x] Streaming synthesis (sentence-sized chunks rendered one at a time — `iter_speech_chunks` / `speak_streamed`, `voice-studio speak --stream`)
+- [x] Voice similarity matrix (every voice compared against every other — `voice-studio matrix`, `GET /v1/voices/matrix`; nearest neighbours + duplicate clusters)
 
 ## Design
 
@@ -849,6 +850,39 @@ On the synthetic speakers an A clip ranks alice 0.996 over bob
 no voice clears the threshold the clip is reported as an unknown
 speaker (exit 1) instead of guessing.
 
+### Voice similarity matrix
+
+Identification compares one clip against the library; the matrix
+compares the library against itself — every voice scored against
+every other voice, so near-duplicates (the same speaker added twice
+under different names) and near-twins show up at a glance. Each
+voice also gets its nearest neighbours, and voices linked by a
+similarity at or above the threshold are grouped into duplicate
+clusters (union-find, so a chain A~B, B~C lands in one cluster even
+when A and C sit just below the threshold of each other).
+
+```bash
+# Markdown table + nearest neighbours + clusters.
+voice-studio matrix
+voice-studio matrix --json
+voice-studio matrix --threshold 0.99 --out matrix.md
+
+# Same report over HTTP (?threshold sets the cluster threshold).
+curl "http://localhost:8000/v1/voices/matrix?threshold=0.95"
+```
+
+Baseline (2026-12-02, `docs/matrix-baseline.md`): a three-voice
+library with two recordings of speaker A (alice, alice-twin) and
+one of speaker B scores alice ~ alice-twin at 0.980, both ~0.68–0.72
+to bob — one duplicate cluster (alice, alice-twin), mean similarity
+0.792.
+
+Run the matrix demo:
+
+```bash
+python examples/matrix_demo.py
+```
+
 ## Voice morphing
 
 A cloned voice is a point in embedding space, so the space
@@ -897,6 +931,7 @@ voice-studio serve --host 0.0.0.0 --port 8123 --library ~/my-voices
 | GET | `/health` | `{"status": "ok", "version": ...}` |
 | GET | `/v1/voices` | library list (name, tags, mean F0, …) |
 | GET | `/v1/voices/<name>` | one voice's full profile |
+| GET | `/v1/voices/matrix` | pairwise similarity matrix + nearest neighbours + duplicate clusters; optional `?threshold=0.95` |
 | POST | `/v1/voices` | `{"profile": {...}, "tags": [...], "notes": "..."}` → 201, 409 on duplicate |
 | DELETE | `/v1/voices/<name>` | removes the voice |
 | POST | `/v1/analyze` | `{"wav_base64": "...", "name": "alice"}` → speaker profile + quality report |

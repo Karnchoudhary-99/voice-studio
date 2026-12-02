@@ -171,3 +171,18 @@ class TestExpandSpokenForms:
         # Plain small numbers keep the historic per-digit reading.
         assert expand_spoken_forms("call 42") == "call 42"
         assert expand_spoken_forms("room 101") == "room 101"
+
+    def test_abbreviations(self):
+        assert expand_spoken_forms("dr. smith") == "doctor smith"
+        assert expand_spoken_forms("mr. jones and mrs. jones") == "mister jones and missus jones"
+        assert expand_spoken_forms("ms. patel") == "miss patel"
+        assert expand_spoken_forms("apples, etc.") == "apples, etcetera"
+        assert expand_spoken_forms("e.g. this one") == "for example this one"
+        assert expand_spoken_forms("i.e. the red one") == "that is the red one"
+        assert expand_spoken_forms("cats vs. dogs") == "cats versus dogs"
+        assert expand_spoken_forms("approx. 5 minutes") == "approximately 5 minutes"
+
+    def test_abbreviation_number_only(self):
+        assert expand_spoken_forms("no. 5") == "number 5"
+        assert expand_spoken_forms("i said no.") == "i said no."
+        assert expand_spoken_forms("st. mary street") == "st. mary street"

@@ -236,6 +236,33 @@ def _expand_year(match: re.Match) -> str:
     return _spell_year(int(match.group(1)))
 
 
+# Common abbreviations, expanded only where the meaning is
+# unambiguous: titles ("dr." -> "doctor"), "etc." -> "etcetera",
+# "e.g." -> "for example", "i.e." -> "that is", "vs." -> "versus",
+# "approx." -> "approximately". "no." becomes "number" only before a
+# number ("No. 5"), never at a sentence end ("I said no." stays "no").
+# Deliberately absent: "st." (street vs saint) — ambiguous, left alone.
+_ABBREVIATIONS = {
+    "dr": "doctor",
+    "mr": "mister",
+    "mrs": "missus",
+    "ms": "miss",
+    "etc": "etcetera",
+    "e.g": "for example",
+    "i.e": "that is",
+    "vs": "versus",
+    "approx": "approximately",
+}
+_ABBR_RE = re.compile(
+    r"\b(dr|mr|mrs|ms|etc|e\.g|i\.e|vs|approx)\.(?=\s|$)"
+)
+_NO_NUMBER_RE = re.compile(r"\bno\.\s+(?=\d)")
+
+
+def _expand_abbreviation(match: re.Match) -> str:
+    return _ABBREVIATIONS[match.group(1)]
+
+
 def _expand_currency(match: re.Match) -> str:
     symbol, whole_raw, cents_raw = match.group(1), match.group(2), match.group(3)
     whole = int(whole_raw.replace(",", ""))
@@ -318,4 +345,6 @@ def expand_spoken_forms(text: str) -> str:
     text = _ORDINAL_RE.sub(_expand_ordinal, text)
     text = _GROUPED_NUMBER_RE.sub(_expand_grouped_number, text)
     text = _YEAR_RE.sub(_expand_year, text)
+    text = _ABBR_RE.sub(_expand_abbreviation, text)
+    text = _NO_NUMBER_RE.sub("number ", text)
     return text

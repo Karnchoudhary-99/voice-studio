@@ -35,6 +35,7 @@ SSML markup is likewise not supported: stream plain text, or use
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -130,7 +131,7 @@ def iter_speech_chunks(
     lexicon: Lexicon | None = None,
     max_chars: int = DEFAULT_MAX_CHUNK_CHARS,
     effects: list | None = None,
-) -> "object":
+) -> Iterator[SpeechChunk]:
     """Yield :class:`SpeechChunk` values, one per sentence-sized chunk.
 
     Renders lazily: the first chunk is yielded before the second is
@@ -152,14 +153,10 @@ def iter_speech_chunks(
     start_s = 0.0
     for index, chunk_text in enumerate(chunks):
         segments = plan_segments(chunk_text, adapted, style=style)
-        samples = render_segments(
-            segments, adapted, seed + index, sample_rate, pitch_shift
-        )
+        samples = render_segments(segments, adapted, seed + index, sample_rate, pitch_shift)
         samples = peak_normalize(samples, peak=peak)
         mean_f0, _ = measure_voice(samples, sample_rate)
-        similarity = float(
-            cosine_similarity(embed_samples(samples, sample_rate), model.embedding)
-        )
+        similarity = float(cosine_similarity(embed_samples(samples, sample_rate), model.embedding))
         duration_s = len(samples) / sample_rate
         yield SpeechChunk(
             index=index,

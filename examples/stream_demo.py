@@ -57,8 +57,10 @@ def main() -> int:
     started = time.perf_counter()
     plain = speak(TEXT, model)
     full_s = time.perf_counter() - started
-    print(f"\nWhole render (speak): {full_s:.2f}s wall, {plain.duration_s:.2f}s audio, "
-          f"similarity {plain.similarity:.3f}")
+    print(
+        f"\nWhole render (speak): {full_s:.2f}s wall, {plain.duration_s:.2f}s audio, "
+        f"similarity {plain.similarity:.3f}"
+    )
 
     started = time.perf_counter()
     streamed = []
@@ -72,10 +74,14 @@ def main() -> int:
     first = streamed[0]
     print(f"First chunk ({first.duration_s:.2f}s audio) ready after {first_s:.2f}s wall")
     for chunk in streamed:
-        print(f"  chunk {chunk.index + 1}: {chunk.duration_s:.2f}s audio, "
-              f"similarity {chunk.similarity:.3f}, starts {chunk.start_s:.2f}s")
-    print(f"Streamed total: {total_s:.2f}s wall, {assembled.duration_s:.2f}s audio, "
-          f"similarity {assembled.similarity:.3f}")
+        print(
+            f"  chunk {chunk.index + 1}: {chunk.duration_s:.2f}s audio, "
+            f"similarity {chunk.similarity:.3f}, starts {chunk.start_s:.2f}s"
+        )
+    print(
+        f"Streamed total: {total_s:.2f}s wall, {assembled.duration_s:.2f}s audio, "
+        f"similarity {assembled.similarity:.3f}"
+    )
 
     out_path = os.path.join(out_dir, "spoken-b-streamed.wav")
     write_wav(out_path, assembled.samples, SAMPLE_RATE)

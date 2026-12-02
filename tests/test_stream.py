@@ -1,5 +1,7 @@
 """Tests for streaming synthesis (stream.py)."""
 
+import itertools
+
 import numpy as np
 import pytest
 
@@ -41,9 +43,11 @@ def test_split_keeps_sentences_whole():
 def test_split_packs_short_sentences_by_default():
     # With the default 240-char cap the whole text is one chunk.
     assert split_text_chunks(TEXT) == [
-        "hello world, this is voice cloning on mars. "
-        "can you hear me now? "
-        "the red planet sings in a low voice."
+        (
+            "hello world, this is voice cloning on mars. "
+            "can you hear me now? "
+            "the red planet sings in a low voice."
+        )
     ]
 
 
@@ -87,7 +91,7 @@ def test_chunks_cover_the_text_in_order(model_b):
         "the red planet sings in a low voice."
     )
     assert chunks[0].start_s == pytest.approx(0.0)
-    for prev, chunk in zip(chunks, chunks[1:]):
+    for prev, chunk in itertools.pairwise(chunks):
         assert chunk.start_s == pytest.approx(prev.start_s + prev.duration_s)
 
 
@@ -128,9 +132,7 @@ def test_chunk_audio_does_not_depend_on_earlier_chunks(model_b):
     full = list(iter_speech_chunks(TEXT, model_b, seed=3, max_chars=50))
     adapted = adapt_speaker_spec(SPEAKER_A, model_b, seed=3)
     segments = plan_segments(full[1].text, adapted)
-    samples = peak_normalize(
-        render_segments(segments, adapted, 4, 16000, 1.0), peak=0.9
-    )
+    samples = peak_normalize(render_segments(segments, adapted, 4, 16000, 1.0), peak=0.9)
     np.testing.assert_array_equal(full[1].samples, samples.astype(np.float32))
 
 
@@ -145,9 +147,7 @@ def test_streaming_rejects_effects_and_empty_text(model_b):
 
 def test_streaming_honours_style(model_b):
     calm = list(iter_speech_chunks("Hello world, this is Mars.", model_b, style="calm"))
-    excited = list(
-        iter_speech_chunks("Hello world, this is Mars.", model_b, style="excited")
-    )
+    excited = list(iter_speech_chunks("Hello world, this is Mars.", model_b, style="excited"))
     assert calm[0].duration_s > excited[0].duration_s
 
 

@@ -37,6 +37,7 @@ reference recording, then speak any text in that voice.
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 - [x] API token authentication (Bearer token on `/v1/*` — `--token` / `--token-file` / `VOICE_STUDIO_TOKEN`, Web UI token box)
 - [x] API rate limiting (120 requests/minute per key on `/v1/*` — `--rate-limit` / `VOICE_STUDIO_RATE_LIMIT`, 429 + `Retry-After`; auth still answers 401 first, `GET /` + `GET /health` exempt)
+- [x] Streaming synthesis (sentence-sized chunks rendered one at a time — `iter_speech_chunks` / `speak_streamed`, `voice-studio speak --stream`)
 
 ## Design
 
@@ -181,6 +182,46 @@ side is still one segment (0.99–4.02 s, 61% speech); two
 utterances split by a 0.6 s gap come out as two segments; steady
 noise (RMS 0.02) invents no speech in the silence; pure silence
 has no segments at all.
+
+## Streaming synthesis
+
+`speak` renders the whole text before returning anything, so a
+long passage pays the full render cost up front. Streaming splits
+the text into sentence-sized chunks (whole sentences, capped at
+240 characters — a longer sentence splits at word boundaries) and
+renders them one at a time, so playback can start on the first
+sentence while later ones are still synthesising. Each chunk is
+rendered with its own deterministic seed (`seed + chunk index`),
+so re-iterating with the same seed reproduces the same audio, and
+each chunk carries its own pitch contour and measurements.
+
+```bash
+# Speak a long passage, reporting each chunk as it lands.
+voice-studio speak bob.json "Hello world, this is Mars. ..." --out long.wav --stream
+# chunk 1/2: 14.12s, 'hello world, this is voice cloning on mars. ...'
+# chunk 2/2: 15.67s, 'the dust storm is coming, ...'
+# Streamed in sentence-sized chunks (first chunk rendered first).
+```
+
+```python
+from voice_studio.stream import iter_speech_chunks, speak_streamed
+
+for chunk in iter_speech_chunks(long_text, model):
+    play(chunk.samples)  # first chunk arrives before the rest renders
+
+result = speak_streamed(long_text, model)  # same shape as speak()
+```
+
+Effects and SSML markup are not supported while streaming —
+echo and reverb need the whole utterance to place their tails,
+so use `speak` for effected speech or apply effects to the
+assembled result afterwards. Measured baseline
+(`docs/streaming-baseline.md`, from
+`python examples/stream_demo.py`): on a 308-character passage in
+two chunks, the first chunk (14.12 s of audio) is ready after
+0.39 s of wall time versus 0.82 s for the whole render, and the
+assembled streamed audio matches the whole render (29.79 s vs
+29.85 s, similarity 0.942 vs 0.943).
 
 ```bash
 # Generate the demo samples (synthetic voices, gitignored WAVs):

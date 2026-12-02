@@ -237,6 +237,11 @@ def _validate_task(raw: object, index: int) -> BatchTask:
             raise ValueError(f"job {index} (matrix): 'out' must be a path")
         if "json_out" in raw and not isinstance(raw["json_out"], str):
             raise ValueError(f"job {index} (matrix): 'json_out' must be a path")
+    if kind == "quality":
+        if not isinstance(raw["wav"], str):
+            raise ValueError(f"job {index} (quality): 'wav' must be a path")
+        if "out" in raw and not isinstance(raw["out"], str):
+            raise ValueError(f"job {index} (quality): 'out' must be a path")
     if kind == "dialogue":
         has_script = isinstance(raw.get("script"), str)
         has_file = isinstance(raw.get("script_file"), str)

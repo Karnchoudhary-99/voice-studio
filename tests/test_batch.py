@@ -881,3 +881,18 @@ def test_run_batch_matrix_empty_library(tmp_path):
     assert result.passed
     assert result.results[0].measurements["n_voices"] == 0
     assert "empty" in (tmp_path / "out" / "matrix.md").read_text(encoding="utf-8")
+
+
+def test_load_job_file_quality_ok(tmp_path, base_wav):
+    path = _write_jobs(tmp_path, [{"type": "quality", "wav": base_wav, "out": "q.md"}])
+    assert load_job_file(path).tasks[0].kind == "quality"
+
+
+def test_load_job_file_quality_rejects_bad_fields(tmp_path, base_wav):
+    for bad in [
+        {"type": "quality"},
+        {"type": "quality", "wav": 42},
+        {"type": "quality", "wav": base_wav, "out": 7},
+    ]:
+        with pytest.raises((ValueError, TypeError)):
+            load_job_file(_write_jobs(tmp_path, [bad]))

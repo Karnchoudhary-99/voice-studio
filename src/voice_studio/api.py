@@ -64,6 +64,7 @@ import base64
 import binascii
 import hmac
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from voice_studio import __version__
@@ -159,6 +160,13 @@ class Response:
     ``raw_body`` set instead sends those bytes verbatim with the
     given ``content_type`` — used by the Web UI page (HTML, not
     JSON), so the page is routable through the same pure handler.
+
+    A response with ``stream`` set instead sends its byte chunks one
+    at a time over chunked transfer encoding (see
+    :func:`voice_studio.server.encode_chunked`) — used by the
+    streaming speak endpoint, so the first chunk reaches the client
+    before the last sentence is rendered. ``payload`` and
+    ``raw_body`` are ignored when ``stream`` is set.
     """
 
     status: int
@@ -169,6 +177,11 @@ class Response:
     # ``Retry-After`` on a 429, so a limited client knows how long
     # to wait. The server adapter is responsible for writing them.
     headers: dict[str, str] = field(default_factory=dict)
+    # Byte chunks to stream with chunked transfer encoding. The
+    # generator is consumed by the server adapter, lazily — a slow
+    # renderer yields its next chunk only after the previous one
+    # has been written to the wire.
+    stream: Iterator[bytes] | None = None
 
 
 def _wav_field(data: dict, name: str) -> tuple:

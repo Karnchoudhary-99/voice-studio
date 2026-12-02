@@ -86,6 +86,16 @@ by feature rather than by day.
   `GET /health` stay public; the Web UI has a token box (session
   storage, this tab only) so the browser keeps working against a
   locked server.
+- API rate limiting: every `/v1/*` route is capped at 120 requests
+  per minute per key by default (`--rate-limit N` /
+  `VOICE_STUDIO_RATE_LIMIT`, 0 disables) — per Bearer token when
+  one is presented, else per client address. Over budget the API
+  answers 429 `{"error": "rate_limited", "retry_after": N}` with a
+  `Retry-After` header (rounded up, so waiting it out guarantees a
+  fresh 60-second window); the auth check still runs first, so a bad
+  token gets 401 even when the budget is spent. `GET /` (Web UI) and
+  `GET /health` are exempt. Thread-safe fixed-window limiter
+  (`src/voice_studio/ratelimit.py`, injectable clock for tests).
 - Web UI: single self-contained page at `GET /` — analyse,
   library, speak (styles, SSML, lexicon, effects), clone, verify,
   dialogue, narration; no build step, no CDN, no external

@@ -35,6 +35,7 @@ reference recording, then speak any text in that voice.
 - [x] Long-form narration (multi-chapter documents in library voices, chapter index + SRT captions)
 - [x] Packaging + deployment (Docker image, PyPI-ready metadata, CHANGELOG)
 - [x] API token authentication (Bearer token on `/v1/*` — `--token` / `--token-file` / `VOICE_STUDIO_TOKEN`, Web UI token box)
+- [x] API rate limiting (120 requests/minute per key on `/v1/*` — `--rate-limit` / `VOICE_STUDIO_RATE_LIMIT`, 429 + `Retry-After`; auth still answers 401 first, `GET /` + `GET /health` exempt)
 
 ## Design
 
@@ -869,6 +870,34 @@ keeps working against a locked server.
 # In-process tour of the three auth states (no server needed):
 python examples/auth_demo.py
 ```
+
+### API rate limiting
+
+Synthesis is CPU-bound, so one client hammering `/v1/speak` can
+starve everyone else. Every `/v1/*` route is capped at **120
+requests per minute per key** by default — per Bearer token when
+the API runs with one, per client address otherwise. Over the
+budget the API answers 429
+`{"error": "rate_limited", "retry_after": <seconds>}` with a
+`Retry-After` header, so a client can back off instead of
+guessing. The auth check still runs first, so a bad token gets
+its 401 even when the budget is spent, and `GET /` (the Web UI)
+plus `GET /health` are exempt and never spend budget.
+
+```bash
+voice-studio serve --rate-limit 30   # 30/min per key
+voice-studio serve --rate-limit 0    # disable limiting
+VOICE_STUDIO_RATE_LIMIT=30 voice-studio serve
+```
+
+```bash
+# In-process tour (no server needed):
+python examples/ratelimit_demo.py
+```
+
+The window is fixed at 60 seconds and `retry_after` is rounded
+up, so waiting that long guarantees a fresh window. See
+`docs/ratelimit-baseline.md` for the measured behaviour.
 
 ```bash
 # In-process tour of every endpoint (no server needed):

@@ -3,7 +3,7 @@
 Few-shot text-to-speech voice cloning — clone a voice from a short
 reference recording, then speak any text in that voice.
 
-> **Status:** in progress (project #41 of the portfolio program).
+> **Status:** complete (project #41 of the portfolio program) — 802 tests green, CI green.
 
 ## Roadmap
 

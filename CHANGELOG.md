@@ -4,7 +4,20 @@ All notable changes to Voice Cloning Studio. The project is
 pre-1.0: the list below is the 0.1.0 development history, grouped
 by feature rather than by day.
 
-## Unreleased (0.1.0)
+## 0.1.0 — 2026-12-03
+
+First public release. 802 tests green, CI green. All 36 roadmap items
+complete: reference analysis, few-shot cloning, TTS synthesis, voice
+library, quality evaluation, multi-reference profiles, HTTP API,
+batch processing, streaming, parallel batch, portable voice bundles,
+interactive REPL, speaker verification, morphing, identification,
+reference quality, VAD, speaking styles, Web UI, prosody transfer,
+SSML-lite, pronunciation lexicon, audio effects, multi-speaker
+dialogue, long-form narration, packaging, token auth, rate limiting,
+evaluation history, persistent configuration.
+
+### Added
+
 
 ### Added
 
